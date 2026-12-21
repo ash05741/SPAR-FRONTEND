@@ -98,6 +98,7 @@ function normalizeRadarFighter(
     watcherTier: fighter.watcherTier ?? entry?.watcherTier ?? 0,
     city: fighter.city,
     fuzzedCoords: fighter.fuzzedCoords,
+    distanceKm: fighter.distanceKm,
   };
 }
 
@@ -115,8 +116,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("radar");
   const [isOnline, setIsOnline] = useState(true);
   const [socketConnected, setSocketConnected] = useState(false);
-  const [geoStatus, setGeoStatus] = useState("CITY DEFAULT");
-  const [userCoords, setUserCoords] = useState<Coordinates>(BROOKLYN_CENTER);
+  const [geoStatus, setGeoStatus] = useState("ACQUIRING GPS…");
+  // Real browser GPS coordinates (null until first live fix; Demo Mode sets Brooklyn)
+  const [myCoords, setMyCoords] = useState<Coordinates | null>(null);
 
   const [currentUser, setCurrentUser] = useState<PublicFighterCard | null>(null);
   const [fighters, setFighters] = useState<PublicFighterCard[]>([]);
@@ -149,11 +151,22 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
 
+  // Refs read inside the [token]-only Socket.IO effect so it NEVER reconnects on state changes
   const pendingChallengeRef = useRef<PublicFighterCard | null>(null);
   const leaderboardRef = useRef<LeaderboardEntry[]>([]);
   leaderboardRef.current = leaderboard;
-  const userCoordsRef = useRef<Coordinates>(userCoords);
-  userCoordsRef.current = userCoords;
+  const myCoordsRef = useRef<Coordinates | null>(myCoords);
+  myCoordsRef.current = myCoords;
+  const currentUserRef = useRef<PublicFighterCard | null>(currentUser);
+  currentUserRef.current = currentUser;
+  const isOnlineRef = useRef<boolean>(isOnline);
+  isOnlineRef.current = isOnline;
+  const watcherOnlineRef = useRef<boolean>(watcherOnline);
+  watcherOnlineRef.current = watcherOnline;
+  const modeRef = useRef<ConnectionMode>(mode);
+  modeRef.current = mode;
+  const tokenRef = useRef<string | null>(token);
+  tokenRef.current = token;
   const toastTimerRef = useRef<number | null>(null);
 
   const isWatcherAccount = currentUser?.accountTag === "WATCHER";
@@ -165,6 +178,8 @@ export default function App() {
       setToast((curr) => (curr === message ? null : curr));
     }, 3400);
   }, []);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
 
   const refreshCityData = useCallback(
     async (authToken: string, city: string) => {
@@ -181,22 +196,26 @@ export default function App() {
         setCityStatus(statusRes);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
-          showToast("SESSION EXPIRED — PLEASE SIGN IN AGAIN");
+          showToastRef.current("SESSION EXPIRED — PLEASE SIGN IN AGAIN");
         }
       }
     },
-    [showToast]
+    []
   );
+  const refreshCityDataRef = useRef(refreshCityData);
+  refreshCityDataRef.current = refreshCityData;
 
   const refreshMe = useCallback(async (authToken: string) => {
     const { user } = await sparApi.getMe(authToken);
-    const card = toPublicCard(user, userCoordsRef.current);
+    const card = toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER);
     setCurrentUser(card);
     if (card.accountTag === "WATCHER") {
       setActiveTab((tab) => (tab === "radar" || tab === "matches" ? "watchers" : tab));
     }
     return user;
   }, []);
+  const refreshMeRef = useRef(refreshMe);
+  refreshMeRef.current = refreshMe;
 
   const handleLogout = useCallback(() => {
     disconnectSparSocket();
@@ -214,6 +233,8 @@ export default function App() {
     setClaimedMatch(null);
     setLiveStreamBanner(null);
     setActiveModalMatchId(null);
+    setMyCoords(null);
+    setGeoStatus("ACQUIRING GPS…");
     setMode("live");
     try {
       window.localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -236,6 +257,7 @@ export default function App() {
   const handleEnterDemo = useCallback(() => {
     disconnectSparSocket();
     setSocketConnected(false);
+    setToken(null);
     setMode("demo");
     setBootstrapping(false);
     setCurrentUser({ ...CURRENT_USER, accountTag: "FIGHTER" });
@@ -246,12 +268,11 @@ export default function App() {
     setMatches(MOCK_ACTIVE_MATCHES);
     setHistory(MOCK_HISTORY);
     setGeoStatus("DEMO (BROOKLYN)");
-    setUserCoords(BROOKLYN_CENTER);
+    setMyCoords(CURRENT_USER.fuzzedCoords);
     setActiveTab("radar");
     showToast("OFFLINE DEMO MODE ACTIVE");
   }, [showToast]);
 
-  // Graduate Fighter (watcherTier >= 1) -> Dedicated WATCHER account
   const handlePromoteToWatcher = useCallback(async () => {
     if (!currentUser) return;
     if (mode === "demo") {
@@ -265,9 +286,12 @@ export default function App() {
     setPromoting(true);
     try {
       const { user } = await sparApi.promoteToWatcher(token);
-      setCurrentUser(toPublicCard(user, userCoordsRef.current));
+      setCurrentUser(toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER));
       setActiveTab("watchers");
       setWatcherOnline(true);
+      if (myCoordsRef.current) {
+        getSparSocket()?.emit("watcher:ping", myCoordsRef.current);
+      }
       showToast("GRADUATED TO WATCHER HQ!");
     } catch (err) {
       showToast(err instanceof Error ? err.message.toUpperCase() : "PROMOTION FAILED");
@@ -276,9 +300,9 @@ export default function App() {
     }
   }, [currentUser, mode, token, showToast]);
 
-  // 1. Bootstrap live session when a JWT token is present
+  // 1. Bootstrap live session when token changes
   useEffect(() => {
-    if (mode !== "live" || !token) {
+    if (!token) {
       setBootstrapping(false);
       return;
     }
@@ -286,15 +310,15 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const user = await refreshMe(token);
+        const user = await refreshMeRef.current(token);
         if (cancelled) return;
-        await refreshCityData(token, user.city);
+        await refreshCityDataRef.current(token, user.city);
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           handleLogout();
         } else {
-          showToast("COULD NOT REACH BACKEND — CHECK SERVER");
+          showToastRef.current("COULD NOT REACH BACKEND — CHECK SERVER");
         }
       } finally {
         if (!cancelled) setBootstrapping(false);
@@ -304,73 +328,34 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [mode, token, refreshMe, refreshCityData, handleLogout, showToast]);
+  }, [token, handleLogout]);
 
-  // 2. Acquire browser geolocation in live mode (falls back cleanly to BROOKLYN_CENTER)
+  // 2. Socket.IO connection lifecycle — depends strictly on [token] (NO reconnect loop!)
   useEffect(() => {
-    if (mode !== "live" || !currentUser) return;
-    if (!("geolocation" in navigator)) {
-      setGeoStatus("UNSUPPORTED (DEFAULT)");
-      return;
-    }
-
-    setGeoStatus("LOCATING…");
-    const onSuccess = (pos: GeolocationPosition) => {
-      const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      setUserCoords(coords);
-      setGeoStatus("LIVE GPS");
-      const sock = getSparSocket();
-      if (!sock?.connected) return;
-      if (currentUser.accountTag === "WATCHER") {
-        if (watcherOnline) sock.emit("watcher:ping", coords);
-      } else if (isOnline) {
-        sock.emit("radar:ping", coords);
-      }
-    };
-    const onError = () => {
-      setGeoStatus("DENIED (CITY DEFAULT)");
-    };
-
-    navigator.geolocation.getCurrentPosition(onSuccess, onError, {
-      enableHighAccuracy: false,
-      timeout: 8000,
-    });
-    const watchId = navigator.geolocation.watchPosition(onSuccess, onError, {
-      enableHighAccuracy: false,
-      maximumAge: 15000,
-    });
-
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [mode, currentUser?.userId, currentUser?.accountTag, isOnline, watcherOnline]);
-
-  // 3. Connect Socket.IO & register all live event handlers
-  useEffect(() => {
-    if (mode !== "live" || !token || !currentUser || !isOnline) {
-      if (mode === "live") {
-        disconnectSparSocket();
-        setSocketConnected(false);
-      }
+    if (!token) {
+      disconnectSparSocket();
+      setSocketConnected(false);
       return;
     }
 
     const socket = createSparSocket(token);
-    const currentUserId = currentUser.userId;
-    const currentCity = currentUser.city;
-    const isWatcher = currentUser.accountTag === "WATCHER";
 
     socket.on("connect", () => {
       setSocketConnected(true);
-      if (isWatcher) {
-        if (watcherOnline) {
-          socket.emit("watcher:ping", userCoordsRef.current);
+      const coords = myCoordsRef.current;
+      const user = currentUserRef.current;
+      if (coords) {
+        if (user?.accountTag === "WATCHER") {
+          if (watcherOnlineRef.current) socket.emit("watcher:ping", coords);
+        } else if (isOnlineRef.current) {
+          socket.emit("radar:ping", coords);
         }
-        showToast("CONNECTED TO WATCHER DISPATCH HQ");
-      } else {
-        socket.emit("radar:ping", userCoordsRef.current);
-        showToast("CONNECTED TO LIVE RADAR");
       }
+      showToastRef.current(
+        user?.accountTag === "WATCHER"
+          ? "CONNECTED TO WATCHER DISPATCH HQ"
+          : "CONNECTED TO 10 KM LIVE RADAR"
+      );
     });
 
     socket.on("disconnect", () => {
@@ -379,13 +364,14 @@ export default function App() {
 
     socket.on("connect_error", (err) => {
       setSocketConnected(false);
-      showToast(`SOCKET ERROR: ${err.message.toUpperCase()}`);
+      showToastRef.current(`SOCKET ERROR: ${err.message.toUpperCase()}`);
     });
 
     socket.on("radar:update", (payload) => {
+      const myId = currentUserRef.current?.userId;
       const lbMap = new Map(leaderboardRef.current.map((e) => [e._id, e]));
       const visible = payload.fighters
-        .filter((f) => f.userId !== currentUserId)
+        .filter((f) => f.userId !== myId)
         .map((f) => normalizeRadarFighter(f, lbMap));
 
       setFighters(visible);
@@ -407,7 +393,7 @@ export default function App() {
 
       const created: MatchSummary = {
         matchId,
-        city: currentCity,
+        city: currentUserRef.current?.city ?? DEFAULT_CITY,
         status: (status as MatchSummary["status"]) || "CHALLENGED",
         opponent: {
           userId: opp.userId,
@@ -425,13 +411,13 @@ export default function App() {
         updatedAt: "JUST NOW",
       };
       setMatches((prev) => [created, ...prev.filter((m) => m.matchId !== matchId)]);
-      showToast(`CHALLENGE SENT TO ${opp.callSign}!`);
+      showToastRef.current(`CHALLENGE SENT TO ${opp.callSign}!`);
     });
 
     socket.on("match:incoming", ({ matchId, challenger }) => {
       const incoming: MatchSummary = {
         matchId,
-        city: challenger.city || currentCity,
+        city: challenger.city || currentUserRef.current?.city || DEFAULT_CITY,
         status: "CHALLENGED",
         opponent: {
           userId: challenger._id || challenger.id || challenger.callSign,
@@ -450,24 +436,19 @@ export default function App() {
       };
       setMatches((prev) => [incoming, ...prev.filter((m) => m.matchId !== matchId)]);
       setActiveModalMatchId(matchId);
-      showToast(`INCOMING CHALLENGE FROM ${challenger.callSign}!`);
+      showToastRef.current(`INCOMING CHALLENGE FROM ${challenger.callSign}!`);
     });
 
     socket.on("match:revealed", ({ matchId, opponent }) => {
       setMatches((prev) =>
         prev.map((m) =>
           m.matchId === matchId
-            ? {
-                ...m,
-                status: "AGREED",
-                revealedOpponent: opponent,
-                updatedAt: "JUST NOW",
-              }
+            ? { ...m, status: "AGREED", revealedOpponent: opponent, updatedAt: "JUST NOW" }
             : m
         )
       );
       setActiveModalMatchId(matchId);
-      showToast("MUTUAL FACE REVEAL UNLOCKED!");
+      showToastRef.current("MUTUAL FACE REVEAL UNLOCKED!");
     });
 
     socket.on("match:searching_watcher", ({ matchId }) => {
@@ -479,7 +460,7 @@ export default function App() {
         )
       );
       setActiveModalMatchId((curr) => (curr === matchId ? null : curr));
-      showToast("AUTO-DISPATCHING CLOSEST WATCHER…");
+      showToastRef.current("AUTO-DISPATCHING CLOSEST WATCHER…");
     });
 
     socket.on("match:watcher_assigned", ({ matchId, watcherCallSign, watcherCoords }) => {
@@ -495,14 +476,13 @@ export default function App() {
             : m
         )
       );
-      showToast(`WATCHER ${watcherCallSign} IS HEADING YOUR WAY!`);
+      showToastRef.current(`WATCHER ${watcherCallSign} IS HEADING YOUR WAY!`);
     });
 
     socket.on("match:watcher_unavailable", ({ message }) => {
-      showToast(message.toUpperCase());
+      showToastRef.current(message.toUpperCase());
     });
 
-    // Live moving Watcher GPS stream (sent ONLY to assigned fighters)
     socket.on("watcher:location_update", ({ matchId, watcherCallSign, lat, lng }) => {
       setMatches((prev) =>
         prev.map((m) =>
@@ -527,12 +507,13 @@ export default function App() {
         )
       );
       setClaimedMatch((curr) =>
-        curr && curr.matchId === matchId
-          ? { ...curr, status: "LOCKED", locationPin }
-          : curr
+        curr && curr.matchId === matchId ? { ...curr, status: "LOCKED", locationPin } : curr
       );
-      void refreshCityData(token, currentCity);
-      showToast(`LOCATION LOCKED: ${locationPin.label ?? "PIN SET"}`);
+      const activeCity = currentUserRef.current?.city;
+      if (activeCity && tokenRef.current) {
+        void refreshCityDataRef.current(tokenRef.current, activeCity);
+      }
+      showToastRef.current(`LOCATION LOCKED: ${locationPin.label ?? "PIN SET"}`);
     });
 
     socket.on("match:live", ({ matchId }) => {
@@ -544,8 +525,11 @@ export default function App() {
       setClaimedMatch((curr) =>
         curr && curr.matchId === matchId ? { ...curr, status: "LIVE" } : curr
       );
-      void refreshCityData(token, currentCity);
-      showToast("MATCH IS NOW LIVE!");
+      const activeCity = currentUserRef.current?.city;
+      if (activeCity && tokenRef.current) {
+        void refreshCityDataRef.current(tokenRef.current, activeCity);
+      }
+      showToastRef.current("MATCH IS NOW LIVE!");
     });
 
     socket.on("match:stream_status", ({ matchId, isLive, startedAt, watcherCallSign }) => {
@@ -563,10 +547,10 @@ export default function App() {
       );
       if (isLive) {
         setLiveStreamBanner({ matchId, watcherCallSign });
-        showToast(`WATCHER ${watcherCallSign ?? ""} WENT LIVE ON SPAR!`);
+        showToastRef.current(`WATCHER ${watcherCallSign ?? ""} WENT LIVE ON SPAR!`);
       } else {
         setLiveStreamBanner((curr) => (curr?.matchId === matchId ? null : curr));
-        showToast("LIVE STREAM ENDED");
+        showToastRef.current("LIVE STREAM ENDED");
       }
     });
 
@@ -588,9 +572,12 @@ export default function App() {
       });
       setClaimedMatch((curr) => (curr && curr.matchId === matchId ? null : curr));
       setLiveStreamBanner((curr) => (curr?.matchId === matchId ? null : curr));
-      void refreshMe(token);
-      void refreshCityData(token, currentCity);
-      showToast(`MATCH COMPLETED: ${outcome.replace(/_/g, " ")}`);
+      if (tokenRef.current) {
+        void refreshMeRef.current(tokenRef.current);
+        const activeCity = currentUserRef.current?.city;
+        if (activeCity) void refreshCityDataRef.current(tokenRef.current, activeCity);
+      }
+      showToastRef.current(`MATCH COMPLETED: ${outcome.replace(/_/g, " ")}`);
     });
 
     socket.on("match:cancelled", ({ matchId }) => {
@@ -612,32 +599,31 @@ export default function App() {
       setClaimedMatch((curr) => (curr && curr.matchId === matchId ? null : curr));
       setDispatchOffer((curr) => (curr?.matchId === matchId ? null : curr));
       setActiveModalMatchId((curr) => (curr === matchId ? null : curr));
-      showToast("MATCH CANCELLED");
+      showToastRef.current("MATCH CANCELLED");
     });
 
     socket.on("match:error", ({ error }) => {
       pendingChallengeRef.current = null;
-      showToast(error.toUpperCase());
+      showToastRef.current(error.toUpperCase());
     });
 
-    // Dedicated Watcher proximity dispatch handlers
     socket.on("watcher:status", ({ online }) => {
       setWatcherOnline(online);
     });
 
     socket.on("watcher:dispatch_offer", (offer) => {
       setDispatchOffer(offer);
-      showToast(`DISPATCH OFFER: ${offer.distanceKm.toFixed(2)} KM AWAY!`);
+      showToastRef.current(`DISPATCH OFFER: ${offer.distanceKm.toFixed(2)} KM AWAY!`);
     });
 
     socket.on("watcher:dispatch_expired", ({ matchId }) => {
       setDispatchOffer((curr) => (curr?.matchId === matchId ? null : curr));
-      showToast("DISPATCH OFFER EXPIRED — ROLLED TO NEXT WATCHER");
+      showToastRef.current("DISPATCH OFFER EXPIRED — ROLLED TO NEXT WATCHER");
     });
 
     socket.on("watcher:dispatch_declined", ({ matchId }) => {
       setDispatchOffer((curr) => (curr?.matchId === matchId ? null : curr));
-      showToast("OFFER DECLINED — SENT TO NEXT CLOSEST WATCHER");
+      showToastRef.current("OFFER DECLINED — SENT TO NEXT CLOSEST WATCHER");
     });
 
     socket.on("watcher:claimed", ({ matchId, city, status, dossier }) => {
@@ -669,42 +655,64 @@ export default function App() {
         updatedAt: "JUST NOW",
       });
       setActiveTab("watchers");
-      showToast("DOSSIER UNLOCKED — LOCK NEUTRAL LOCATION PIN");
+      showToastRef.current("DOSSIER UNLOCKED — LOCK NEUTRAL LOCATION PIN");
     });
 
     socket.on("watcher:error", ({ error }) => {
-      showToast(error.toUpperCase());
+      showToastRef.current(error.toUpperCase());
     });
 
     socket.connect();
 
-    // Keep presence fresh every 15s (fighters ping radar; online watchers ping GPS)
-    const pingInterval = window.setInterval(() => {
-      if (!socket.connected) return;
-      if (isWatcher) {
-        if (watcherOnline) socket.emit("watcher:ping", userCoordsRef.current);
-      } else {
-        socket.emit("radar:ping", userCoordsRef.current);
-      }
-    }, 15000);
-
     return () => {
-      window.clearInterval(pingInterval);
       disconnectSparSocket();
       setSocketConnected(false);
     };
-  }, [
-    mode,
-    token,
-    currentUser?.userId,
-    currentUser?.city,
-    currentUser?.accountTag,
-    isOnline,
-    watcherOnline,
-    refreshCityData,
-    refreshMe,
-    showToast,
-  ]);
+  }, [token]);
+
+  // 3. Continuous live GPS tracking via navigator.geolocation.watchPosition
+  useEffect(() => {
+    if (mode !== "live" || !token) return;
+    if (!("geolocation" in navigator)) {
+      setGeoStatus("GPS UNSUPPORTED");
+      return;
+    }
+
+    setGeoStatus("ACQUIRING GPS…");
+    const watchId = navigator.geolocation.watchPosition(
+      (position) => {
+        const coords: Coordinates = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+        };
+        setMyCoords(coords);
+        setGeoStatus("LIVE GPS");
+
+        const socket = getSparSocket();
+        if (!socket?.connected) return;
+        const user = currentUserRef.current;
+        if (user?.accountTag === "WATCHER") {
+          if (watcherOnlineRef.current) {
+            socket.emit("watcher:ping", coords);
+          }
+        } else if (isOnlineRef.current) {
+          socket.emit("radar:ping", coords);
+        }
+      },
+      (err) => {
+        setGeoStatus(err.code === 1 ? "GPS DENIED" : "GPS UNAVAILABLE");
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 10000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [mode, token]);
 
   const displayedCityStatus = useMemo(() => {
     if (mode === "demo") {
@@ -716,7 +724,6 @@ export default function App() {
     return cityStatus;
   }, [mode, cityStatus, isOnline]);
 
-  // Fighter-side active match that has an assigned Watcher (for Rapido-style tracker)
   const trackedWatcherMatch = useMemo(
     () =>
       matches.find(
@@ -734,12 +741,12 @@ export default function App() {
       setSelectedFighter(found);
       if (!isWatcherAccount) setActiveTab("radar");
     } else {
-      showToast("FIGHTER IS CURRENTLY OFF RADAR");
+      showToast("FIGHTER IS CURRENTLY OUTSIDE 10 KM RADAR");
     }
   };
 
   const handleChallenge = (fighter: PublicFighterCard) => {
-    if (challengedIds.has(fighter.userId)) return;
+    if (challengedIds.has(fighter.userId) || fighter.userId === currentUser?.userId) return;
 
     if (mode === "live") {
       const socket = getSparSocket();
@@ -815,6 +822,24 @@ export default function App() {
     showToast(`MATCH WITH ${target.opponent.callSign} CANCELLED`);
   };
 
+  const handleToggleOnline = () => {
+    const next = !isOnline;
+    setIsOnline(next);
+
+    if (modeRef.current === "live") {
+      const socket = getSparSocket();
+      if (next) {
+        socket?.connect();
+        showToast("BACK ONLINE [10 KM RADAR]");
+      } else {
+        socket?.disconnect();
+        showToast("RADAR PAUSED (HIDDEN)");
+      }
+      return;
+    }
+    showToast(next ? "BACK ONLINE [1V1]" : "RADAR PAUSED (HIDDEN)");
+  };
+
   const handleToggleWatcher = () => {
     const next = !watcherOnline;
     if (mode === "live") {
@@ -825,8 +850,8 @@ export default function App() {
       }
       setWatcherOnline(next);
       sock.emit("watcher:toggle", { online: next });
-      if (next) {
-        sock.emit("watcher:ping", userCoordsRef.current);
+      if (next && myCoordsRef.current) {
+        sock.emit("watcher:ping", myCoordsRef.current);
       }
       showToast(next ? "WATCHER DUTY: ONLINE" : "WATCHER DUTY: OFF");
       return;
@@ -841,11 +866,15 @@ export default function App() {
       showToast("SOCKET DISCONNECTED");
       return;
     }
+    if (!myCoordsRef.current) {
+      showToast("WAITING FOR GPS FIX…");
+      return;
+    }
     if (isWatcherAccount) {
-      sock.emit("watcher:ping", userCoordsRef.current);
+      sock.emit("watcher:ping", myCoordsRef.current);
       showToast("WATCHER GPS PING SENT!");
     } else {
-      sock.emit("radar:ping", userCoordsRef.current);
+      sock.emit("radar:ping", myCoordsRef.current);
       showToast("RADAR PING SENT!");
     }
   };
@@ -895,17 +924,11 @@ export default function App() {
         onLogout={handleLogout}
         onPromoteToWatcher={handlePromoteToWatcher}
         promoting={promoting}
-        onToggleOnline={() => {
-          setIsOnline((v) => {
-            const next = !v;
-            showToast(next ? "BACK ONLINE [1V1]" : "RADAR PAUSED (HIDDEN)");
-            return next;
-          });
-        }}
+        onToggleOnline={handleToggleOnline}
       />
 
       <main className="relative flex-1 min-h-0 w-full overflow-hidden">
-        {/* DEDICATED WATCHER INTERFACE when accountTag === "WATCHER" */}
+        {/* DEDICATED WATCHER INTERFACE */}
         {isWatcherAccount &&
           (activeTab === "watchers" || activeTab === "radar" || activeTab === "matches") && (
             <WatcherDashboard
@@ -914,7 +937,7 @@ export default function App() {
               watcherOnline={watcherOnline}
               socketConnected={socketConnected}
               geoStatus={geoStatus}
-              userCoords={userCoords}
+              userCoords={myCoords ?? BROOKLYN_CENTER}
               dispatchOffer={dispatchOffer}
               claimedMatch={claimedMatch}
               onToggleWatcher={handleToggleWatcher}
@@ -948,12 +971,16 @@ export default function App() {
             />
           )}
 
-        {/* STANDARD FIGHTER RADAR when accountTag === "FIGHTER" */}
+        {/* STANDARD FIGHTER RADAR */}
         {!isWatcherAccount && activeTab === "radar" && (
           <div className="relative w-full h-full">
             <RadarMap
               fighters={fighters}
-              center={userCoords}
+              center={BROOKLYN_CENTER}
+              myCoords={myCoords}
+              myAvatarUrl={currentUser.avatarUrl}
+              myCallSign={currentUser.callSign}
+              currentUserId={currentUser.userId}
               selectedFighterId={selectedFighter?.userId ?? null}
               onSelectFighter={(fighter) => setSelectedFighter(fighter)}
               onlineCount={displayedCityStatus.fightersOnline}
@@ -963,7 +990,6 @@ export default function App() {
               meetupPin={trackedWatcherMatch?.locationPin ?? null}
             />
 
-            {/* Rapido-style Assigned Watcher Live Tracker Banner */}
             {trackedWatcherMatch && (
               <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[92vw] lg:max-w-[520px] bg-[#00F0FF] border-[3px] border-black shadow-[4px_4px_0px_#000] px-3.5 py-2 flex items-center gap-3">
                 <div className="w-8 h-8 bg-[#FFE600] border-2 border-black flex items-center justify-center shrink-0">
@@ -1041,7 +1067,7 @@ export default function App() {
             onToggleWatcher={handleToggleWatcher}
             watcherQueue={watcherQueue}
             claimedMatch={claimedMatch}
-            userCoords={userCoords}
+            userCoords={myCoords ?? BROOKLYN_CENTER}
             onClaimMatch={(matchId) =>
               getSparSocket()?.emit("watcher:accept", { matchId })
             }
@@ -1087,7 +1113,6 @@ export default function App() {
           />
         )}
 
-        {/* City-Wide Live Stream Alert Pill */}
         {liveStreamBanner && !trackedWatcherMatch && (
           <div className="fixed bottom-[72px] lg:bottom-4 left-3 z-40 bg-[#FF3366] text-white border-[3px] border-black shadow-[4px_4px_0px_#000] px-3 py-1.5 font-display text-[11px] font-bold uppercase flex items-center gap-2 animate-pulse">
             <Video className="w-4 h-4" />
