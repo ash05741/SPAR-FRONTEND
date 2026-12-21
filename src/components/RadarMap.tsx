@@ -7,6 +7,10 @@ import { MAP_STYLE_DARK, MAP_STYLE_POSITRON } from "../data/mockData";
 interface RadarMapProps {
   fighters: PublicFighterCard[];
   center: Coordinates;
+  myCoords: Coordinates | null;
+  myAvatarUrl: string;
+  myCallSign: string;
+  currentUserId: string;
   selectedFighterId: string | null;
   onSelectFighter: (fighter: PublicFighterCard) => void;
   onlineCount: number;
@@ -22,6 +26,10 @@ interface RadarMapProps {
 export function RadarMap({
   fighters,
   center,
+  myCoords,
+  myAvatarUrl,
+  myCallSign,
+  currentUserId,
   selectedFighterId,
   onSelectFighter,
   onlineCount,
@@ -35,8 +43,10 @@ export function RadarMap({
   const markersRef = useRef<Map<string, { marker: Marker; element: HTMLButtonElement }>>(
     new Map()
   );
+  const youMarkerRef = useRef<Marker | null>(null);
   const watcherMarkerRef = useRef<Marker | null>(null);
   const meetupMarkerRef = useRef<Marker | null>(null);
+  const hasFlownToMeRef = useRef(false);
   const onSelectRef = useRef(onSelectFighter);
   onSelectRef.current = onSelectFighter;
 
@@ -48,16 +58,24 @@ export function RadarMap({
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
+    const initialCenter: [number, number] = myCoords
+      ? [myCoords.lng, myCoords.lat]
+      : [center.lng, center.lat];
+
     const map = new MapLibreMap({
       container: containerRef.current,
       style: MAP_STYLE_DARK,
-      center: [center.lng, center.lat],
-      zoom: 13.6,
-      minZoom: 10,
+      center: initialCenter,
+      zoom: 14,
+      minZoom: 9,
       maxZoom: 18,
       pitch: 12,
       attributionControl: { compact: true },
     });
+
+    if (myCoords) {
+      hasFlownToMeRef.current = true;
+    }
 
     map.on("load", () => {
       setMapReady(true);
@@ -65,7 +83,6 @@ export function RadarMap({
     });
 
     map.on("error", (event: { error?: { message?: string } }) => {
-      // Only surface fatal style load errors so individual missing glyphs/tiles don't alarm users
       if (event.error?.message?.toLowerCase().includes("style")) {
         setMapError("Map style unreachable — check network connection or swap style URL.");
       }
@@ -80,14 +97,17 @@ export function RadarMap({
       window.removeEventListener("resize", handleResize);
       markersRef.current.forEach(({ marker }) => marker.remove());
       markersRef.current.clear();
+      youMarkerRef.current?.remove();
+      youMarkerRef.current = null;
       watcherMarkerRef.current?.remove();
       watcherMarkerRef.current = null;
       meetupMarkerRef.current?.remove();
       meetupMarkerRef.current = null;
+      hasFlownToMeRef.current = false;
       map.remove();
       mapRef.current = null;
     };
-  }, [center.lat, center.lng]);
+  }, []);
 
   // Swap vector basemap style cleanly when toggled
   const toggleStyle = () => {
@@ -97,15 +117,85 @@ export function RadarMap({
     mapRef.current?.setStyle(next === "dark" ? MAP_STYLE_DARK : MAP_STYLE_POSITRON);
   };
 
-  // Sync fighter HTML/CSS avatar markers + translucent fuzzed radar zone circles
+  // Fly to user's real GPS location on the FIRST valid myCoords fix
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !myCoords || hasFlownToMeRef.current) return;
+    hasFlownToMeRef.current = true;
+    map.flyTo({
+      center: [myCoords.lng, myCoords.lat],
+      zoom: 14,
+      duration: 750,
+    });
+  }, [myCoords]);
+
+  // Render current user's own live "YOU" avatar pin (non-clickable, never opens Challenge)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const existing = markersRef.current;
-    const incomingIds = new Set(fighters.map((f) => f.userId));
+    if (!myCoords) {
+      youMarkerRef.current?.remove();
+      youMarkerRef.current = null;
+      return;
+    }
 
-    // Remove markers that left the radar
+    if (youMarkerRef.current) {
+      youMarkerRef.current.setLngLat([myCoords.lng, myCoords.lat]);
+      const img = youMarkerRef.current.getElement().querySelector("img");
+      if (img && img.src !== myAvatarUrl) {
+        img.src = myAvatarUrl;
+      }
+      return;
+    }
+
+    const el = document.createElement("div");
+    el.className = "spar-you-marker";
+    el.style.zIndex = "25";
+    el.setAttribute("aria-label", `Your live location (${myCallSign})`);
+
+    const ring = document.createElement("span");
+    ring.className = "spar-you-ring";
+    el.appendChild(ring);
+
+    const staticRing = document.createElement("span");
+    staticRing.className = "spar-you-ring-static";
+    el.appendChild(staticRing);
+
+    const core = document.createElement("div");
+    core.className = "spar-you-core";
+
+    const avatarBox = document.createElement("div");
+    avatarBox.className = "spar-you-avatar";
+    const img = document.createElement("img");
+    img.src = myAvatarUrl;
+    img.alt = myCallSign;
+    img.draggable = false;
+    avatarBox.appendChild(img);
+    core.appendChild(avatarBox);
+
+    const badge = document.createElement("span");
+    badge.className = "spar-you-badge";
+    badge.textContent = "YOU";
+    core.appendChild(badge);
+
+    el.appendChild(core);
+
+    youMarkerRef.current = new Marker({ element: el, anchor: "center" })
+      .setLngLat([myCoords.lng, myCoords.lat])
+      .addTo(map);
+  }, [myCoords, myAvatarUrl, myCallSign]);
+
+  // Sync OTHER nearby fighters' HTML/CSS avatar markers + fuzzed zones + distanceKm badges
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const otherFighters = fighters.filter((f) => f.userId !== currentUserId);
+    const existing = markersRef.current;
+    const incomingIds = new Set(otherFighters.map((f) => f.userId));
+
+    // Clean up markers for fighters who moved out of range or disconnected
     for (const [id, entry] of existing.entries()) {
       if (!incomingIds.has(id)) {
         entry.marker.remove();
@@ -113,8 +203,12 @@ export function RadarMap({
       }
     }
 
-    fighters.forEach((fighter) => {
+    otherFighters.forEach((fighter) => {
       const isSelected = fighter.userId === selectedFighterId;
+      const distanceText =
+        typeof fighter.distanceKm === "number"
+          ? `${fighter.distanceKm.toFixed(1)} KM`
+          : null;
       const existingEntry = existing.get(fighter.userId);
 
       if (existingEntry) {
@@ -138,10 +232,22 @@ export function RadarMap({
         } else if (!isSelected && existingPulse) {
           existingPulse.remove();
         }
+
+        const pinWrap = existingEntry.element.querySelector(".spar-pin-wrap");
+        let distEl = existingEntry.element.querySelector(".spar-pin-dist");
+        if (distanceText && pinWrap) {
+          if (!distEl) {
+            distEl = document.createElement("span");
+            distEl.className = "spar-pin-dist";
+            pinWrap.appendChild(distEl);
+          }
+          distEl.textContent = distanceText;
+        } else if (distEl) {
+          distEl.remove();
+        }
         return;
       }
 
-      // Build custom HTML/CSS fighter radar marker
       const el = document.createElement("button");
       el.type = "button";
       el.className = `spar-radar-marker${isSelected ? " is-selected" : ""}`;
@@ -183,6 +289,13 @@ export function RadarMap({
       tip.className = "spar-pin-tip";
       pinWrap.appendChild(tip);
 
+      if (distanceText) {
+        const distBadge = document.createElement("span");
+        distBadge.className = "spar-pin-dist";
+        distBadge.textContent = distanceText;
+        pinWrap.appendChild(distBadge);
+      }
+
       el.appendChild(pinWrap);
 
       el.addEventListener("click", (event) => {
@@ -199,7 +312,7 @@ export function RadarMap({
 
       existing.set(fighter.userId, { marker, element: el });
     });
-  }, [fighters, selectedFighterId]);
+  }, [fighters, currentUserId, selectedFighterId, myCoords]);
 
   // Sync assigned Watcher's live moving marker (Rapido-style tracker)
   useEffect(() => {
@@ -271,28 +384,34 @@ export function RadarMap({
       .addTo(map);
   }, [meetupPin]);
 
-  // Smoothly pan toward selected fighter without jarring zoom shifts
+  // Smoothly pan toward selected fighter
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedFighterId) return;
-    const fighter = fighters.find((f) => f.userId === selectedFighterId);
+    const fighter = fighters.find(
+      (f) => f.userId === selectedFighterId && f.userId !== currentUserId
+    );
     if (!fighter) return;
 
     map.easeTo({
       center: [fighter.fuzzedCoords.lng, fighter.fuzzedCoords.lat],
       duration: 550,
     });
-  }, [selectedFighterId, fighters]);
+  }, [selectedFighterId, fighters, currentUserId]);
 
   const handleZoomIn = () => mapRef.current?.zoomIn({ duration: 250 });
   const handleZoomOut = () => mapRef.current?.zoomOut({ duration: 250 });
-  const handleRecenter = () =>
+  const handleRecenter = () => {
+    const target = myCoords ?? center;
     mapRef.current?.flyTo({
-      center: [center.lng, center.lat],
-      zoom: 13.6,
+      center: [target.lng, target.lat],
+      zoom: 14,
       pitch: 12,
       duration: 600,
     });
+  };
+
+  const otherCount = fighters.filter((f) => f.userId !== currentUserId).length;
 
   return (
     <div
@@ -310,11 +429,11 @@ export function RadarMap({
         className="pointer-events-none absolute inset-0 shadow-[inset_0_0_80px_rgba(18,19,42,0.55)]"
       />
 
-      {/* Mobile Online Pill Badge (matches screenshot top-left pill) */}
+      {/* Mobile Online Pill Badge */}
       <div className="lg:hidden absolute top-3 left-3 z-10 bg-[#FFFDF5] border-[2.5px] border-black shadow-[3px_3px_0px_#000] px-2.5 py-1 flex items-center gap-1.5">
         <span className="w-2.5 h-2.5 rounded-full bg-[#22c55e] border border-black animate-pulse" />
         <span className="font-display text-[11px] font-bold uppercase tracking-[0.04em] text-black">
-          {onlineCount} ONLINE
+          {onlineCount} WITHIN 10 KM
         </span>
       </div>
 
@@ -322,7 +441,7 @@ export function RadarMap({
       <div className="hidden lg:block pointer-events-none absolute top-[18%] left-[310px] xl:left-[325px] z-10 -rotate-2">
         <div className="bg-[#FFFDF5] border-[3px] border-black shadow-[4px_4px_0px_#000] px-3 py-1.5 leading-tight">
           <div className="font-display text-[12px] font-bold uppercase tracking-[0.05em] text-black">
-            FUZZED RADAR ZONE
+            10 KM LIVE RADAR
           </div>
           <div className="font-display text-[10px] font-bold uppercase tracking-[0.06em] text-black/80">
             // ~400m PRIVACY OFFSET
@@ -351,8 +470,8 @@ export function RadarMap({
         <button
           type="button"
           onClick={handleRecenter}
-          aria-label="Recenter on city"
-          title="Recenter Radar"
+          aria-label="Recenter on my GPS location"
+          title="Recenter on You"
           className="comic-btn cursor-pointer w-9 h-9 bg-[#00F0FF] flex items-center justify-center hover:bg-[#FFE600]"
         >
           <Compass className="w-4 h-4 text-black" strokeWidth={2.6} />
@@ -369,7 +488,7 @@ export function RadarMap({
       </div>
 
       {/* Live Radar Empty State Pill */}
-      {isLiveMode && fighters.length === 0 && (
+      {isLiveMode && otherCount === 0 && (
         <div className="pointer-events-none absolute bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-10 bg-[#FFFDF5] border-[3px] border-black shadow-[4px_4px_0px_#000] px-3.5 py-2 flex items-center gap-2 whitespace-nowrap">
           <Radio
             className={[
@@ -380,7 +499,7 @@ export function RadarMap({
           />
           <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em]">
             {socketConnected
-              ? "LIVE RADAR ACTIVE — WAITING FOR OPPONENTS"
+              ? "LIVE 10 KM RADAR — NO OTHER FIGHTERS NEARBY YET"
               : "RECONNECTING TO RADAR…"}
           </span>
         </div>
