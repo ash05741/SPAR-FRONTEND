@@ -49,6 +49,7 @@ export interface PublicFighterCard {
   accountTag?: AccountTag;
   city: string;
   fuzzedCoords: Coordinates;
+  distanceKm?: number;
 }
 
 export interface CityStatus {
@@ -220,6 +221,7 @@ export interface BackendRadarFighter {
   losses: number;
   city: string;
   fuzzedCoords: Coordinates;
+  distanceKm?: number;
   xp?: number;
   totalMatches?: number;
   watcherTier?: WatcherTier;
@@ -235,7 +237,7 @@ export type NavTab =
 
 /** Backend Socket.IO payload shapes ready for live wiring. */
 export interface RadarUpdatePayload {
-  city: string;
+  city?: string;
   onlineCount: number;
   fighters: BackendRadarFighter[];
 }
