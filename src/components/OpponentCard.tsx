@@ -82,6 +82,11 @@ export function OpponentCard({
               <div>
                 <div className="font-display text-[11px] font-bold uppercase tracking-[0.06em] text-black/80">
                   CALL SIGN:
+                  {typeof fighter.distanceKm === "number" && (
+                    <span className="ml-2 inline-block bg-[#00F0FF] border-[1.5px] border-black px-1.5 py-0 text-[9px] text-black">
+                      {fighter.distanceKm.toFixed(1)} KM AWAY
+                    </span>
+                  )}
                 </div>
                 <div className="font-display text-[32px] font-bold uppercase tracking-tight text-black leading-[0.95] truncate">
                   {fighter.callSign}
@@ -208,6 +213,11 @@ export function OpponentCard({
               <span className="font-display text-[10px] font-bold uppercase bg-white border-2 border-black px-1.5 py-0.5">
                 {fighter.wins}W - {fighter.losses}L ({winRate}%)
               </span>
+              {typeof fighter.distanceKm === "number" && (
+                <span className="font-display text-[10px] font-bold uppercase bg-[#00F0FF] border-2 border-black px-1.5 py-0.5">
+                  {fighter.distanceKm.toFixed(1)} KM
+                </span>
+              )}
             </div>
 
             <div className="font-display text-[11px] font-bold uppercase text-black mt-1.5 truncate">
