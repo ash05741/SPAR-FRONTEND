@@ -4,7 +4,6 @@ import {
   CheckSquare,
   Clock,
   Glasses,
-  GraduationCap,
   LogOut,
   MapPin,
   Radio,
@@ -710,8 +709,6 @@ export function ProfileView({
   geoStatus,
   onPingRadar,
   onLogout,
-  onPromoteToWatcher,
-  promoting = false,
 }: {
   currentUser: PublicFighterCard;
   mode: ConnectionMode;
@@ -719,13 +716,10 @@ export function ProfileView({
   geoStatus: string;
   onPingRadar: () => void;
   onLogout: () => void;
-  onPromoteToWatcher?: () => void;
-  promoting?: boolean;
 }) {
   const rankTier = getRankTier(currentUser.rank);
   const winRate = getWinRate(currentUser.wins, currentUser.losses);
   const isWatcherAccount = currentUser.accountTag === "WATCHER";
-  const canGraduate = !isWatcherAccount && currentUser.watcherTier >= 1;
 
   return (
     <div className="w-full h-full overflow-y-auto spar-scroll p-4 pb-24 lg:p-6 lg:pb-8">
@@ -781,18 +775,6 @@ export function ProfileView({
                 </span>
               )}
             </div>
-
-            {canGraduate && onPromoteToWatcher && (
-              <button
-                type="button"
-                disabled={promoting}
-                onClick={onPromoteToWatcher}
-                className="comic-btn cursor-pointer disabled:opacity-60 mt-4 w-full sm:w-auto bg-[#FFE600] hover:bg-[#4ADE80] px-4 py-2.5 font-display text-[13px] font-bold uppercase flex items-center justify-center gap-2"
-              >
-                <GraduationCap className="w-5 h-5" strokeWidth={2.6} />
-                {promoting ? "GRADUATING…" : "GRADUATE TO WATCHER"}
-              </button>
-            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-4">
               <StatTile label="HEIGHT" value={cmToFeetInches(currentUser.heightCm)} />

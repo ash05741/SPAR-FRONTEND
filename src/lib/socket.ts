@@ -69,12 +69,14 @@ export interface ServerToClientEvents {
 
 export interface ClientToServerEvents {
   "radar:ping": (coords: Coordinates) => void;
+  "radar:leave": () => void;
   "match:challenge": (payload: { opponentId: string }) => void;
   "match:accept": (payload: { matchId: string }) => void;
   "match:confirm": (payload: { matchId: string }) => void;
   "match:cancel": (payload: { matchId: string }) => void;
   "watcher:ping": (coords: Coordinates) => void;
   "watcher:toggle": (payload: { online: boolean }) => void;
+  "watcher:leave": () => void;
   "watcher:accept": (payload: { matchId: string }) => void;
   "watcher:decline": (payload: { matchId: string }) => void;
   "watcher:set_location": (payload: {

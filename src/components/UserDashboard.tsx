@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import {
-  AlertTriangle,
+  ArrowLeftRight,
   Glasses,
   Lock,
   LogOut,
@@ -13,9 +13,9 @@ import {
   User,
   Video,
   X,
-  Zap,
 } from "lucide-react";
 import type {
+  ActiveMode,
   ConnectionMode,
   LeaderboardEntry,
   LiveFightEntry,
@@ -31,36 +31,20 @@ import {
   kgToLbs,
 } from "../utils/formatters";
 
-interface SpectatorDashboardProps {
+interface UserDashboardProps {
   currentUser: PublicFighterCard;
   liveMatches: LiveFightEntry[];
   leaderboard: LeaderboardEntry[];
   mode: ConnectionMode;
   socketConnected: boolean;
   loadingLive: boolean;
+  switchingMode?: boolean;
   onRefreshLive: () => void;
-  onUpgradeToFighter: (payload: {
-    realName: string;
-    verifiedFaceUrl?: string;
-    heightCm: number;
-    weightKg: number;
-    fightingStyle?: string;
-    city: string;
-  }) => Promise<void>;
+  onSwitchMode: (targetMode: ActiveMode) => void;
   onLogout: () => void;
 }
 
-type SpectatorTab = "live" | "leaderboard" | "profile";
-
-const FIGHTING_STYLES = [
-  "BOXING / MUAY THAI",
-  "BOXING",
-  "MUAY THAI",
-  "KICKBOXING",
-  "MMA",
-  "WRESTLING / BJJ",
-  "FREESTYLE",
-];
+type UserTab = "live" | "leaderboard" | "profile";
 
 function FighterMiniCard({
   fighter,
@@ -117,35 +101,34 @@ function FighterMiniCard({
 }
 
 /**
- * Dedicated read-only shell for SPECTATOR accounts.
- * NEVER renders RadarMap, requests geolocation, emits radar:ping,
- * or shows Challenge / Watcher controls or private fields.
+ * Dedicated watch-only shell rendered whenever `user.activeMode === "USER"`.
+ * Completely hides RadarMap, Challenge buttons, Incoming Challenge modals,
+ * Watcher HQ, and Watcher Application.
+ *
+ * - Permanent `USER` accounts see NO mode switcher and NO upgrade/apply options.
+ * - `FIGHTER` accounts in USER mode see "BACK TO FIGHTER MODE".
+ * - `WATCHER` accounts in USER mode see "BACK TO WATCHER HQ".
  */
-export function SpectatorDashboard({
+export function UserDashboard({
   currentUser,
   liveMatches,
   leaderboard,
   mode,
   socketConnected,
   loadingLive,
+  switchingMode = false,
   onRefreshLive,
-  onUpgradeToFighter,
+  onSwitchMode,
   onLogout,
-}: SpectatorDashboardProps) {
-  const [tab, setTab] = useState<SpectatorTab>("live");
+}: UserDashboardProps) {
+  const [tab, setTab] = useState<UserTab>("live");
   const [query, setQuery] = useState("");
   const [watchingMatch, setWatchingMatch] = useState<LiveFightEntry | null>(null);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
-  // Upgrade-to-Fighter form state
-  const [realName, setRealName] = useState("");
-  const [verifiedFaceUrl, setVerifiedFaceUrl] = useState("");
-  const [heightCm, setHeightCm] = useState("180");
-  const [weightKg, setWeightKg] = useState("77");
-  const [fightingStyle, setFightingStyle] = useState(FIGHTING_STYLES[0]);
-  const [city, setCity] = useState("brooklyn");
-  const [upgrading, setUpgrading] = useState(false);
-  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const accountTag = currentUser.accountTag ?? "USER";
+  const canReturnToFighter = accountTag === "FIGHTER";
+  const canReturnToWatcher = accountTag === "WATCHER";
+  const hasModeReturn = canReturnToFighter || canReturnToWatcher;
 
   const filteredLeaderboard = leaderboard.filter(
     (e) =>
@@ -153,32 +136,9 @@ export function SpectatorDashboard({
       e.fightingStyle.toLowerCase().includes(query.toLowerCase())
   );
 
-  const handleUpgradeSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setUpgradeError(null);
-    setUpgrading(true);
-    try {
-      await onUpgradeToFighter({
-        realName: realName.trim(),
-        verifiedFaceUrl: verifiedFaceUrl.trim() || undefined,
-        heightCm: Number(heightCm),
-        weightKg: Number(weightKg),
-        fightingStyle,
-        city: city.trim().toLowerCase(),
-      });
-      setShowUpgradeModal(false);
-    } catch (err) {
-      setUpgradeError(
-        err instanceof Error ? err.message : "Could not upgrade account."
-      );
-    } finally {
-      setUpgrading(false);
-    }
-  };
-
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-[#12132A] overflow-hidden">
-      {/* Desktop Top Navbar — Strictly Spectator-Only */}
+      {/* Desktop Header */}
       <header className="hidden lg:flex relative z-30 h-[72px] w-full bg-[#00F0FF] border-b-[4px] border-black select-none shrink-0 items-stretch justify-between overflow-hidden">
         <div className="spar-logo-slash relative flex items-center gap-3 bg-[#FFE600] pl-5 pr-12 border-r-[5px] border-black shrink-0">
           <Tv className="w-9 h-9 text-black shrink-0" strokeWidth={2.6} />
@@ -187,7 +147,7 @@ export function SpectatorDashboard({
               SPAR
             </div>
             <div className="font-display text-[10px] font-bold tracking-[0.08em] text-black mt-0.5 whitespace-nowrap">
-              // SPECTATOR LOUNGE
+              // USER MODE • WATCH ONLY
             </div>
           </div>
           <span
@@ -227,14 +187,38 @@ export function SpectatorDashboard({
         </nav>
 
         <div className="flex items-center pr-5 pl-2 gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowUpgradeModal(true)}
-            className="comic-btn cursor-pointer bg-[#FF3366] text-white hover:bg-[#FFE600] hover:text-black px-3.5 py-2 font-display text-[11px] font-bold uppercase flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Swords className="w-4 h-4" strokeWidth={2.6} />
-            ENTER THE RING
-          </button>
+          {/* Strictly hidden for permanent USER accounts */}
+          {canReturnToFighter && (
+            <button
+              type="button"
+              disabled={switchingMode}
+              onClick={() => onSwitchMode("FIGHTER")}
+              className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FF3366] text-white hover:bg-[#FFE600] hover:text-black px-3.5 py-2 font-display text-[11px] font-bold uppercase flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Swords className="w-4 h-4" strokeWidth={2.6} />
+              {switchingMode ? "SWITCHING…" : "BACK TO FIGHTER MODE"}
+            </button>
+          )}
+          {canReturnToWatcher && (
+            <div className="flex items-center bg-[#12132A] border-[3px] border-black shadow-[3px_3px_0px_#000] p-0.5 gap-0.5">
+              {(["WATCHER", "FIGHTER", "USER"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={switchingMode || m === "USER"}
+                  onClick={() => onSwitchMode(m)}
+                  className={[
+                    "cursor-pointer disabled:cursor-default px-2 py-1 font-display text-[10px] font-bold uppercase whitespace-nowrap",
+                    m === "USER"
+                      ? "bg-[#FFE600] text-black"
+                      : "bg-transparent text-[#FFFDF5] hover:bg-[#00F0FF] hover:text-black",
+                  ].join(" ")}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          )}
 
           <button
             type="button"
@@ -255,7 +239,7 @@ export function SpectatorDashboard({
                       : "bg-[#FF3366]",
                 ].join(" ")}
               />
-              SPECTATOR
+              {accountTag} • USER VIEW
             </div>
           </button>
 
@@ -277,17 +261,21 @@ export function SpectatorDashboard({
           <div className="leading-none">
             <div className="font-display text-[20px] font-bold italic text-black">SPAR</div>
             <div className="font-display text-[9px] font-bold uppercase text-black/80">
-              // SPECTATOR
+              // USER MODE
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowUpgradeModal(true)}
-          className="bg-[#FF3366] text-white border-2 border-black shadow-[2px_2px_0px_#000] px-2.5 py-1 font-display text-[10px] font-bold uppercase"
-        >
-          ENTER RING
-        </button>
+        {hasModeReturn && (
+          <button
+            type="button"
+            disabled={switchingMode}
+            onClick={() => onSwitchMode(canReturnToFighter ? "FIGHTER" : "WATCHER")}
+            className="bg-[#FF3366] text-white border-2 border-black shadow-[2px_2px_0px_#000] px-2.5 py-1 font-display text-[10px] font-bold uppercase flex items-center gap-1"
+          >
+            <ArrowLeftRight className="w-3 h-3" />
+            {canReturnToFighter ? "FIGHTER" : "WATCHER"}
+          </button>
+        )}
       </header>
 
       {/* Main Content */}
@@ -299,7 +287,7 @@ export function SpectatorDashboard({
               <div>
                 <div className="inline-flex items-center gap-1.5 bg-[#FF3366] text-white border-[3px] border-black shadow-[3px_3px_0px_#000] px-2.5 py-0.5 font-display text-[11px] font-bold uppercase -rotate-1 mb-1">
                   <Radio className="w-3.5 h-3.5 animate-pulse" />
-                  READ-ONLY LIVE FEED • NO GPS EXPOSED
+                  WATCH-ONLY FEED • NO GPS EXPOSED
                 </div>
                 <h1 className="font-display text-[30px] lg:text-[36px] font-bold uppercase text-[#FFFDF5] [text-shadow:3px_3px_0px_#000] leading-none">
                   LIVE FIGHTS
@@ -391,7 +379,7 @@ export function SpectatorDashboard({
           </div>
         )}
 
-        {/* TAB 2: PUBLIC FIGHTER LEADERBOARD (NO Challenge button, NO private fields) */}
+        {/* TAB 2: LEADERBOARD */}
         {tab === "leaderboard" && (
           <div className="max-w-5xl mx-auto flex flex-col gap-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
@@ -485,7 +473,7 @@ export function SpectatorDashboard({
           </div>
         )}
 
-        {/* TAB 3: SPECTATOR PROFILE */}
+        {/* TAB 3: PROFILE */}
         {tab === "profile" && (
           <div className="max-w-2xl mx-auto flex flex-col gap-5">
             <div className="comic-panel-lg p-6 comic-halftone flex flex-col gap-4">
@@ -497,26 +485,42 @@ export function SpectatorDashboard({
                 />
                 <div>
                   <span className="inline-block bg-[#00F0FF] border-2 border-black px-2 py-0.5 font-display text-[10px] font-bold uppercase">
-                    ROLE: SPECTATOR
+                    ACCOUNT TAG: {accountTag}
                   </span>
                   <h1 className="font-display text-[32px] font-bold uppercase leading-tight mt-1">
                     {currentUser.callSign}
                   </h1>
                   <p className="font-sans text-xs text-black/75 mt-0.5">
-                    Read-only access — GPS radar, matchmaking, and Watcher controls are hidden.
+                    {accountTag === "USER"
+                      ? "Permanent watch-only account. User accounts cannot switch to Fighter or Watcher."
+                      : `Currently viewing in USER mode. Switch back anytime to your ${accountTag} controls.`}
                   </p>
                 </div>
               </div>
 
               <div className="border-t-[2.5px] border-black pt-4 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowUpgradeModal(true)}
-                  className="comic-btn cursor-pointer bg-[#FFE600] hover:bg-[#4ADE80] px-4 py-2.5 font-display text-[13px] font-bold uppercase flex items-center gap-2"
-                >
-                  <Swords className="w-4 h-4" strokeWidth={2.6} />
-                  ENTER THE RING (BECOME A FIGHTER)
-                </button>
+                {hasModeReturn && (
+                  <button
+                    type="button"
+                    disabled={switchingMode}
+                    onClick={() => onSwitchMode(canReturnToFighter ? "FIGHTER" : "WATCHER")}
+                    className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FFE600] hover:bg-[#4ADE80] px-4 py-2.5 font-display text-[13px] font-bold uppercase flex items-center gap-2"
+                  >
+                    {canReturnToFighter ? <Swords className="w-4 h-4" /> : <Glasses className="w-4 h-4" />}
+                    {canReturnToFighter ? "BACK TO FIGHTER MODE" : "BACK TO WATCHER HQ"}
+                  </button>
+                )}
+                {canReturnToWatcher && (
+                  <button
+                    type="button"
+                    disabled={switchingMode}
+                    onClick={() => onSwitchMode("FIGHTER")}
+                    className="comic-btn cursor-pointer disabled:opacity-60 bg-[#00F0FF] hover:bg-[#4ADE80] px-4 py-2.5 font-display text-[13px] font-bold uppercase flex items-center gap-2"
+                  >
+                    <Swords className="w-4 h-4" />
+                    SWITCH TO FIGHTER MODE
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onLogout}
@@ -531,7 +535,7 @@ export function SpectatorDashboard({
         )}
       </main>
 
-      {/* Mobile Bottom Nav — Spectator Only */}
+      {/* Mobile Bottom Nav */}
       <nav className="flex lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] bg-[#FFFDF5] border-t-[3px] border-black items-stretch justify-around px-1">
         {(
           [
@@ -611,152 +615,6 @@ export function SpectatorDashboard({
                   accent="bg-[#00F0FF]"
                 />
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Upgrade to Fighter Modal */}
-      {showUpgradeModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 bg-[#12132A]/80 backdrop-blur-[2px] flex items-center justify-center p-4"
-        >
-          <div className="relative w-full max-w-[460px]">
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 bg-[#FF3366] border-[3px] border-black shadow-[6px_6px_0px_#000] translate-x-2 translate-y-2 rotate-[1deg]"
-            />
-            <div className="relative z-10 comic-halftone border-[3px] border-black shadow-[6px_6px_0px_#000] p-5 flex flex-col gap-3.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="inline-block bg-[#FFE600] border-2 border-black px-2 py-0.5 font-display text-[10px] font-bold uppercase">
-                    UPGRADE ACCOUNT
-                  </span>
-                  <h2 className="font-display text-[24px] font-bold uppercase leading-tight mt-1">
-                    ENTER THE RING
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowUpgradeModal(false)}
-                  aria-label="Close upgrade modal"
-                  className="comic-btn cursor-pointer w-8 h-8 bg-[#FFFDF5] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" strokeWidth={3} />
-                </button>
-              </div>
-
-              {upgradeError && (
-                <div
-                  role="alert"
-                  className="bg-[#FF3366] text-white border-2 border-black px-3 py-2 flex items-start gap-2 font-display text-[11px] font-bold uppercase"
-                >
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{upgradeError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleUpgradeSubmit} className="flex flex-col gap-3">
-                <label className="flex flex-col gap-1">
-                  <span className="font-display text-[11px] font-bold uppercase">
-                    REAL NAME (PRIVATE — MUTUAL REVEAL ONLY)
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    minLength={2}
-                    value={realName}
-                    onChange={(e) => setRealName(e.target.value)}
-                    placeholder="Your legal name"
-                    className="bg-white border-[2.5px] border-black px-3 py-2 font-sans text-sm font-semibold focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="font-display text-[11px] font-bold uppercase">
-                    VERIFIED FACE PHOTO URL (OPTIONAL)
-                  </span>
-                  <input
-                    type="url"
-                    value={verifiedFaceUrl}
-                    onChange={(e) => setVerifiedFaceUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="bg-white border-[2.5px] border-black px-3 py-2 font-sans text-sm font-semibold focus:outline-none"
-                  />
-                </label>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  <label className="flex flex-col gap-1">
-                    <span className="font-display text-[10px] font-bold uppercase">
-                      HEIGHT (CM)
-                    </span>
-                    <input
-                      type="number"
-                      required
-                      min={120}
-                      max={250}
-                      value={heightCm}
-                      onChange={(e) => setHeightCm(e.target.value)}
-                      className="bg-white border-[2.5px] border-black px-2 py-2 font-display text-sm font-bold"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="font-display text-[10px] font-bold uppercase">
-                      WEIGHT (KG)
-                    </span>
-                    <input
-                      type="number"
-                      required
-                      min={35}
-                      max={200}
-                      value={weightKg}
-                      onChange={(e) => setWeightKg(e.target.value)}
-                      className="bg-white border-[2.5px] border-black px-2 py-2 font-display text-sm font-bold"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="font-display text-[10px] font-bold uppercase">
-                      CITY
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      className="bg-white border-[2.5px] border-black px-2 py-2 font-display text-sm font-bold lowercase"
-                    />
-                  </label>
-                </div>
-
-                <label className="flex flex-col gap-1">
-                  <span className="font-display text-[11px] font-bold uppercase">
-                    FIGHTING STYLE
-                  </span>
-                  <select
-                    value={fightingStyle}
-                    onChange={(e) => setFightingStyle(e.target.value)}
-                    className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold uppercase"
-                  >
-                    {FIGHTING_STYLES.map((style) => (
-                      <option key={style} value={style}>
-                        {style}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={upgrading}
-                  className="comic-btn cursor-pointer disabled:opacity-60 mt-1 w-full bg-[#FFE600] hover:bg-[#4ADE80] py-2.5 font-display text-[15px] font-bold uppercase flex items-center justify-center gap-2"
-                >
-                  <Zap className="w-4 h-4 fill-black" />
-                  {upgrading ? "UPGRADING…" : "UPGRADE TO FIGHTER"}
-                </button>
-              </form>
             </div>
           </div>
         </div>

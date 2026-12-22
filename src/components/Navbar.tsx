@@ -1,5 +1,5 @@
-import { Bell, Crosshair, Glasses, GraduationCap, LogOut, Shield, Swords, Trophy, User } from "lucide-react";
-import type { ConnectionMode, NavTab, PublicFighterCard } from "../types";
+import { ArrowLeftRight, Bell, Crosshair, Glasses, LogOut, Shield, Swords, Trophy, User } from "lucide-react";
+import type { ActiveMode, ConnectionMode, NavTab, PublicFighterCard } from "../types";
 import { formatCityDisplay } from "../utils/formatters";
 
 interface NavbarProps {
@@ -13,8 +13,8 @@ interface NavbarProps {
   mode: ConnectionMode;
   socketConnected: boolean;
   onLogout: () => void;
-  onPromoteToWatcher?: () => void;
-  promoting?: boolean;
+  onSwitchMode?: (targetMode: ActiveMode) => void;
+  switchingMode?: boolean;
 }
 
 const DESKTOP_TABS: { id: NavTab; label: string }[] = [
@@ -113,23 +113,26 @@ export function Navbar({
   mode,
   socketConnected,
   onLogout,
-  onPromoteToWatcher,
-  promoting = false,
+  onSwitchMode,
+  switchingMode = false,
 }: NavbarProps) {
   const isWatcherAccount = currentUser.accountTag === "WATCHER";
-  const canGraduate = !isWatcherAccount && currentUser.watcherTier >= 1;
-  const visibleDesktopTabs = isWatcherAccount
+  const isInWatcherMode = currentUser.activeMode === "WATCHER";
+  const currentMode = currentUser.activeMode ?? currentUser.accountTag ?? "FIGHTER";
+  const visibleDesktopTabs = isInWatcherMode
     ? [
         { id: "watchers" as NavTab, label: "DISPATCH HQ" },
         { id: "leaderboard" as NavTab, label: "LEADERBOARD" },
         { id: "history" as NavTab, label: "HISTORY" },
       ]
-    : DESKTOP_TABS.map((t) =>
+    : DESKTOP_TABS.filter((t) => !(isWatcherAccount && t.id === "watchers")).map((t) =>
         t.id === "watchers" ? { ...t, label: "BECOME WATCHER" } : t
       );
-  const visibleMobileTabs = isWatcherAccount
+  const visibleMobileTabs = isInWatcherMode
     ? MOBILE_WATCHER_TABS
-    : MOBILE_FIGHTER_TABS;
+    : isWatcherAccount
+      ? MOBILE_FIGHTER_TABS.filter((t) => t.id !== "watchers")
+      : MOBILE_FIGHTER_TABS;
   return (
     <>
       {/* Desktop Top Navbar */}
@@ -188,15 +191,36 @@ export function Navbar({
 
         {/* Right Call Sign & Online Status Badge */}
         <div className="flex items-center pr-5 pl-2 gap-2.5 shrink-0">
-          {canGraduate && onPromoteToWatcher && (
+          {isWatcherAccount && onSwitchMode && (
+            <div className="flex items-center bg-[#12132A] border-[3px] border-black shadow-[3px_3px_0px_#000] p-0.5 gap-0.5">
+              {(["WATCHER", "FIGHTER", "USER"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={switchingMode || currentMode === m}
+                  onClick={() => onSwitchMode(m)}
+                  className={[
+                    "cursor-pointer disabled:cursor-default px-2 py-1 font-display text-[10px] font-bold uppercase tracking-[0.04em] transition-colors whitespace-nowrap",
+                    currentMode === m
+                      ? "bg-[#FFE600] text-black"
+                      : "bg-transparent text-[#FFFDF5] hover:bg-[#00F0FF] hover:text-black",
+                  ].join(" ")}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!isWatcherAccount && currentUser.accountTag === "FIGHTER" && onSwitchMode && (
             <button
               type="button"
-              disabled={promoting}
-              onClick={onPromoteToWatcher}
-              className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FFE600] hover:bg-[#4ADE80] px-3 py-2 font-display text-[11px] font-bold uppercase tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap"
+              disabled={switchingMode}
+              onClick={() => onSwitchMode("USER")}
+              className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FFFDF5] hover:bg-[#00F0FF] px-3 py-2 font-display text-[11px] font-bold uppercase tracking-[0.04em] flex items-center gap-1.5 whitespace-nowrap"
             >
-              <GraduationCap className="w-4 h-4" strokeWidth={2.6} />
-              {promoting ? "GRADUATING…" : "GRADUATE TO WATCHER"}
+              <ArrowLeftRight className="w-4 h-4" strokeWidth={2.6} />
+              {switchingMode ? "SWITCHING…" : "SWITCH TO USER MODE"}
             </button>
           )}
           <button
@@ -283,7 +307,19 @@ export function Navbar({
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {isWatcherAccount && onSwitchMode && (
+            <button
+              type="button"
+              disabled={switchingMode}
+              onClick={() =>
+                onSwitchMode(isInWatcherMode ? "FIGHTER" : "WATCHER")
+              }
+              className="bg-[#00F0FF] border-2 border-black shadow-[2px_2px_0px_#000] px-2 py-1 font-display text-[9px] font-bold uppercase"
+            >
+              {isInWatcherMode ? "FIGHTER" : "WATCHER"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSelectTab("matches")}

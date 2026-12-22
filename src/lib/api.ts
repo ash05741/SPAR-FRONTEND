@@ -1,4 +1,5 @@
 import type {
+  ActiveMode,
   AuthUser,
   BackendUser,
   CityStatus,
@@ -98,7 +99,7 @@ export const sparApi = {
   async signup(
     payload:
       | {
-          accountTag: "SPECTATOR";
+          accountTag: "USER";
           email: string;
           password: string;
           callSign: string;
@@ -167,8 +168,25 @@ export const sparApi = {
     return res.json();
   },
 
+  async setActiveMode(
+    token: string,
+    activeMode: ActiveMode
+  ): Promise<{ message: string; user: BackendUser }> {
+    const res = await fetch(`${API_BASE_URL}/api/users/mode`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: JSON.stringify({ activeMode }),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Mode switch failed (${res.status})`);
+    return res.json();
+  },
+
   async getWatcherApplication(token: string): Promise<{
-    accountTag: "FIGHTER" | "WATCHER";
+    accountTag: "USER" | "FIGHTER" | "WATCHER";
+    activeMode: ActiveMode;
+    rank: number;
+    minWatcherRank: number;
     watcherTier: 0 | 1 | 2 | 3;
     totalMatches: number;
     conductScore: number;
@@ -210,27 +228,6 @@ export const sparApi = {
     });
     if (!res.ok)
       throw await parseError(res, `Watcher settings denied (${res.status})`);
-    return res.json();
-  },
-
-  async upgradeToFighter(
-    token: string,
-    payload: {
-      realName: string;
-      verifiedFaceUrl?: string;
-      heightCm: number;
-      weightKg: number;
-      fightingStyle?: string;
-      city: string;
-    }
-  ): Promise<{ message: string; user: BackendUser }> {
-    const res = await fetch(`${API_BASE_URL}/api/users/upgrade-to-fighter`, {
-      method: "POST",
-      headers: authHeaders(token),
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok)
-      throw await parseError(res, `Upgrade to Fighter failed (${res.status})`);
     return res.json();
   },
 

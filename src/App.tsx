@@ -7,8 +7,8 @@ import { OpponentCard } from "./components/OpponentCard";
 import { AuthScreen } from "./components/AuthScreen";
 import { MatchFlowModal } from "./components/MatchFlowModal";
 import { WatcherDashboard } from "./components/WatcherDashboard";
-import { WatcherApplyView } from "./components/WatcherApplyView";
-import { SpectatorDashboard } from "./components/SpectatorDashboard";
+import { WatcherApplication } from "./components/WatcherApplication";
+import { UserDashboard } from "./components/UserDashboard";
 import {
   HistoryView,
   LeaderboardView,
@@ -33,6 +33,7 @@ import {
   getSparSocket,
 } from "./lib/socket";
 import type {
+  ActiveMode,
   BackendRadarFighter,
   BackendUser,
   CityStatus,
@@ -75,6 +76,7 @@ function toPublicCard(user: BackendUser, fallbackCoords: Coordinates): PublicFig
     conductScore: user.conductScore ?? 100,
     watcherTier: user.watcherTier,
     accountTag: user.accountTag ?? "FIGHTER",
+    activeMode: user.activeMode ?? user.accountTag ?? "FIGHTER",
     watcherApplication: user.watcherApplication ?? {
       status: "NONE",
       experience: "",
@@ -144,7 +146,7 @@ export default function App() {
   const [history, setHistory] = useState<MatchSummary[]>([]);
   const [challengedIds, setChallengedIds] = useState<Set<string>>(() => new Set());
   const [activeModalMatchId, setActiveModalMatchId] = useState<string | null>(null);
-  const [promoting, setPromoting] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
 
   // Watcher-side state (strictly populated ONLY for accountTag === "WATCHER")
   const [watcherOnline, setWatcherOnline] = useState(false);
@@ -181,7 +183,8 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const isWatcherAccount = currentUser?.accountTag === "WATCHER";
-  const isSpectatorAccount = currentUser?.accountTag === "SPECTATOR";
+  const isInWatcherMode = currentUser?.activeMode === "WATCHER";
+  const isInUserMode = currentUser?.activeMode === "USER";
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -235,10 +238,10 @@ export default function App() {
     const { user } = await sparApi.getMe(authToken);
     const card = toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER);
     setCurrentUser(card);
-    if (card.accountTag === "WATCHER") {
-      setActiveTab((tab) => (tab === "radar" || tab === "matches" ? "watchers" : tab));
-    } else if (card.accountTag === "SPECTATOR") {
+    if (card.activeMode === "USER") {
       void refreshLiveMatchesRef.current(authToken);
+    } else if (card.activeMode === "WATCHER") {
+      setActiveTab((tab) => (tab === "radar" || tab === "matches" ? "watchers" : tab));
     }
     return user;
   }, []);
@@ -290,7 +293,7 @@ export default function App() {
     setToken(null);
     setMode("demo");
     setBootstrapping(false);
-    setCurrentUser({ ...CURRENT_USER, accountTag: "FIGHTER" });
+    setCurrentUser({ ...CURRENT_USER, accountTag: "FIGHTER", activeMode: "FIGHTER" });
     setFighters(MOCK_FIGHTERS);
     setLeaderboard(MOCK_LEADERBOARD);
     setCityStatus(MOCK_CITY_STATUS);
@@ -303,23 +306,94 @@ export default function App() {
     showToast("OFFLINE DEMO MODE ACTIVE");
   }, [showToast]);
 
-  const handlePromoteToWatcher = useCallback(async () => {
-    if (!currentUser) return;
-    if (mode === "demo") {
-      setCurrentUser({ ...currentUser, accountTag: "WATCHER" });
-      setActiveTab("watchers");
-      showToast("GRADUATED TO WATCHER (DEMO MODE)!");
-      return;
-    }
-    if (!token) return;
+  // Toggle activeMode ("FIGHTER" <-> "USER" or "WATCHER" <-> "USER")
+  const handleSwitchMode = useCallback(
+    async (targetMode: ActiveMode) => {
+      if (!currentUser) return;
+      if (currentUser.accountTag === "USER") return;
 
-    setPromoting(true);
-    try {
-      const { user } = await sparApi.promoteToWatcher(token);
-      setCurrentUser(toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER));
+      const leaveCurrentSocketPresence = () => {
+        const sock = getSparSocket();
+        if (currentUser.activeMode === "FIGHTER" && targetMode !== "FIGHTER") {
+          sock?.emit("radar:leave");
+        } else if (currentUser.activeMode === "WATCHER" && targetMode !== "WATCHER") {
+          sock?.emit("watcher:leave");
+          setWatcherOnline(false);
+        }
+      };
+
+      if (mode === "demo") {
+        leaveCurrentSocketPresence();
+        setCurrentUser({ ...currentUser, activeMode: targetMode });
+        if (targetMode === "USER") {
+          setMyCoords(null);
+          setGeoStatus("PAUSED (USER MODE)");
+        } else if (targetMode === "FIGHTER") {
+          setActiveTab("radar");
+        } else if (targetMode === "WATCHER") {
+          setActiveTab("watchers");
+        }
+        showToast(`SWITCHED TO ${targetMode} MODE (DEMO)`);
+        return;
+      }
+
+      if (!token) return;
+      setSwitchingMode(true);
+      try {
+        const { user } = await sparApi.setActiveMode(token, targetMode);
+        leaveCurrentSocketPresence();
+        const updated = toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER);
+        setCurrentUser(updated);
+
+        if (targetMode === "USER") {
+          setMyCoords(null);
+          setGeoStatus("PAUSED (USER MODE)");
+          void refreshLiveMatchesRef.current(token);
+        } else if (targetMode === "FIGHTER") {
+          setActiveTab("radar");
+          const sock = getSparSocket();
+          if (sock?.connected && myCoordsRef.current && isOnlineRef.current) {
+            sock.emit("radar:ping", myCoordsRef.current);
+          }
+        } else if (targetMode === "WATCHER") {
+          setActiveTab("watchers");
+        }
+        showToast(`SWITCHED TO ${targetMode} MODE`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message.toUpperCase() : "MODE SWITCH FAILED");
+      } finally {
+        setSwitchingMode(false);
+      }
+    },
+    [currentUser, mode, token, showToast]
+  );
+
+  // Rank-gated Watcher graduation (permanently flips accountTag & activeMode -> "WATCHER")
+  const handleSubmitWatcherApplication = useCallback(
+    async (payload: { experience: string; reason: string; agreedToRules: boolean }) => {
+      if (!currentUser) return;
+      if (mode === "demo") {
+        setCurrentUser({
+          ...currentUser,
+          accountTag: "WATCHER",
+          activeMode: "WATCHER",
+          watcherApplication: {
+            status: "APPROVED",
+            experience: payload.experience,
+            reason: payload.reason,
+            agreedToRules: payload.agreedToRules,
+            submittedAt: new Date().toISOString(),
+          },
+        });
+        setActiveTab("watchers");
+        showToast("GRADUATED TO WATCHER HQ (DEMO)!");
+        return;
+      }
+      if (!token) throw new Error("Not authenticated");
+      const res = await sparApi.applyForWatcher(token, payload);
+      setCurrentUser(toPublicCard(res.user, myCoordsRef.current ?? BROOKLYN_CENTER));
       setActiveTab("watchers");
-      showToast("GRADUATED TO WATCHER HQ! RECONNECTING WITH WATCHER ROLE…");
-      // Reconnect socket so handshake refreshes socket.data.accountTag to "WATCHER"
+      // Reconnect Socket.IO so handshake refreshes socket.data.accountTag to "WATCHER"
       const sock = getSparSocket();
       if (sock) {
         sock.disconnect();
@@ -327,61 +401,9 @@ export default function App() {
       }
       const settings = await sparApi.getWatcherSettings(token).catch(() => null);
       if (settings) setWatcherSettings(settings);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message.toUpperCase() : "PROMOTION FAILED");
-    } finally {
-      setPromoting(false);
-    }
-  }, [currentUser, mode, token, showToast]);
-
-  const handleSubmitWatcherApplication = useCallback(
-    async (payload: { experience: string; reason: string; agreedToRules: boolean }) => {
-      if (!currentUser) return;
-      if (mode === "demo") {
-        setCurrentUser({
-          ...currentUser,
-          watcherApplication: {
-            status: "PENDING",
-            experience: payload.experience,
-            reason: payload.reason,
-            agreedToRules: payload.agreedToRules,
-            submittedAt: new Date().toISOString(),
-          },
-        });
-        showToast("WATCHER APPLICATION SUBMITTED (DEMO)");
-        return;
-      }
-      if (!token) throw new Error("Not authenticated");
-      const res = await sparApi.applyForWatcher(token, payload);
-      setCurrentUser(toPublicCard(res.user, myCoordsRef.current ?? BROOKLYN_CENTER));
-      showToast("WATCHER APPLICATION SUBMITTED FOR REVIEW!");
+      showToast("APPROVED! WELCOME TO WATCHER HQ!");
     },
     [currentUser, mode, token, showToast]
-  );
-
-  // Upgrade Spectator -> Fighter account, reconnect socket for fresh accountTag
-  const handleUpgradeToFighter = useCallback(
-    async (payload: {
-      realName: string;
-      verifiedFaceUrl?: string;
-      heightCm: number;
-      weightKg: number;
-      fightingStyle?: string;
-      city: string;
-    }) => {
-      if (!token) throw new Error("Not authenticated");
-      const res = await sparApi.upgradeToFighter(token, payload);
-      setCurrentUser(toPublicCard(res.user, myCoordsRef.current ?? BROOKLYN_CENTER));
-      setActiveTab("radar");
-      await refreshCityDataRef.current(token, res.user.city);
-      const sock = getSparSocket();
-      if (sock) {
-        sock.disconnect();
-        sock.connect();
-      }
-      showToast("WELCOME TO THE RING — FIGHTER RADAR UNLOCKED!");
-    },
-    [token, showToast]
   );
 
   // Fetch protected Watcher-only settings strictly for WATCHER accounts
@@ -416,6 +438,17 @@ export default function App() {
       try {
         const user = await refreshMeRef.current(token);
         if (cancelled) return;
+        const sock = getSparSocket();
+        const resolvedMode = user.activeMode ?? user.accountTag;
+        if (
+          sock?.connected &&
+          myCoordsRef.current &&
+          (user.accountTag === "FIGHTER" || user.accountTag === "WATCHER") &&
+          resolvedMode === "FIGHTER" &&
+          isOnlineRef.current
+        ) {
+          sock.emit("radar:ping", myCoordsRef.current);
+        }
         await refreshCityDataRef.current(token, user.city);
       } catch (err) {
         if (cancelled) return;
@@ -449,17 +482,21 @@ export default function App() {
       const coords = myCoordsRef.current;
       const user = currentUserRef.current;
       if (coords) {
-        if (user?.accountTag === "WATCHER") {
+        if (user?.activeMode === "WATCHER" && user?.accountTag === "WATCHER") {
           if (watcherOnlineRef.current) socket.emit("watcher:ping", coords);
-        } else if (user?.accountTag === "FIGHTER" && isOnlineRef.current) {
+        } else if (
+          user?.activeMode === "FIGHTER" &&
+          (user?.accountTag === "FIGHTER" || user?.accountTag === "WATCHER") &&
+          isOnlineRef.current
+        ) {
           socket.emit("radar:ping", coords);
         }
       }
-      if (user?.accountTag === "SPECTATOR") {
+      if (user?.activeMode === "USER") {
         showToastRef.current("CONNECTED TO LIVE STREAM FEED");
       } else {
         showToastRef.current(
-          user?.accountTag === "WATCHER"
+          user?.activeMode === "WATCHER"
             ? "CONNECTED TO WATCHER DISPATCH HQ"
             : "CONNECTED TO 10 KM LIVE RADAR"
         );
@@ -775,17 +812,36 @@ export default function App() {
 
     socket.connect();
 
+    // Heartbeat ping every 15s so stationary fighters stay visible after backend restarts or reconnects
+    const heartbeatId = window.setInterval(() => {
+      if (!socket.connected) return;
+      const coords = myCoordsRef.current;
+      const user = currentUserRef.current;
+      if (!coords || !user) return;
+
+      if (user.activeMode === "WATCHER" && user.accountTag === "WATCHER") {
+        if (watcherOnlineRef.current) socket.emit("watcher:ping", coords);
+      } else if (
+        user.activeMode === "FIGHTER" &&
+        (user.accountTag === "FIGHTER" || user.accountTag === "WATCHER") &&
+        isOnlineRef.current
+      ) {
+        socket.emit("radar:ping", coords);
+      }
+    }, 15000);
+
     return () => {
+      window.clearInterval(heartbeatId);
       disconnectSparSocket();
       setSocketConnected(false);
     };
   }, [token]);
 
-  // 3. Continuous live GPS tracking — STRICTLY disabled for SPECTATOR accounts
+  // 3. Continuous live GPS tracking — STOPS completely whenever activeMode === "USER"
   useEffect(() => {
     if (mode !== "live" || !token || !currentUser) return;
-    if (currentUser.accountTag === "SPECTATOR") {
-      setGeoStatus("DISABLED (SPECTATOR)");
+    if (currentUser.activeMode === "USER") {
+      setGeoStatus("PAUSED (USER MODE)");
       setMyCoords(null);
       return;
     }
@@ -795,40 +851,64 @@ export default function App() {
     }
 
     setGeoStatus("ACQUIRING GPS…");
-    const watchId = navigator.geolocation.watchPosition(
-      (position) => {
-        const coords: Coordinates = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-        };
-        setMyCoords(coords);
-        setGeoStatus("LIVE GPS");
+    let activeWatchId: number | null = null;
+    let fellBackToLowAccuracy = false;
 
-        const socket = getSparSocket();
-        if (!socket?.connected) return;
-        const user = currentUserRef.current;
-        if (user?.accountTag === "WATCHER") {
-          if (watcherOnlineRef.current) {
-            socket.emit("watcher:ping", coords);
-          }
-        } else if (user?.accountTag === "FIGHTER" && isOnlineRef.current) {
-          socket.emit("radar:ping", coords);
+    const handlePosition = (position: GeolocationPosition) => {
+      const coords: Coordinates = {
+        lat: position.coords.latitude,
+        lng: position.coords.longitude,
+      };
+      setMyCoords(coords);
+      setGeoStatus("LIVE GPS");
+
+      const socket = getSparSocket();
+      if (!socket?.connected) return;
+      const user = currentUserRef.current;
+      if (user?.activeMode === "WATCHER" && user?.accountTag === "WATCHER") {
+        if (watcherOnlineRef.current) {
+          socket.emit("watcher:ping", coords);
         }
-      },
-      (err) => {
-        setGeoStatus(err.code === 1 ? "GPS DENIED" : "GPS UNAVAILABLE");
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 10000,
+      } else if (
+        user?.activeMode === "FIGHTER" &&
+        (user?.accountTag === "FIGHTER" || user?.accountTag === "WATCHER") &&
+        isOnlineRef.current
+      ) {
+        socket.emit("radar:ping", coords);
       }
-    );
+    };
+
+    const startWatch = (highAccuracy: boolean) => {
+      if (activeWatchId !== null) {
+        navigator.geolocation.clearWatch(activeWatchId);
+      }
+      activeWatchId = navigator.geolocation.watchPosition(
+        handlePosition,
+        (err) => {
+          // On desktop/indoor Wi-Fi, highAccuracy often times out — fall back smoothly
+          if (highAccuracy && !fellBackToLowAccuracy && err.code !== 1) {
+            fellBackToLowAccuracy = true;
+            startWatch(false);
+            return;
+          }
+          setGeoStatus(err.code === 1 ? "GPS DENIED" : "GPS UNAVAILABLE");
+        },
+        {
+          enableHighAccuracy: highAccuracy,
+          maximumAge: highAccuracy ? 5000 : 15000,
+          timeout: highAccuracy ? 10000 : 15000,
+        }
+      );
+    };
+
+    startWatch(true);
 
     return () => {
-      navigator.geolocation.clearWatch(watchId);
+      if (activeWatchId !== null) {
+        navigator.geolocation.clearWatch(activeWatchId);
+      }
     };
-  }, [mode, token, currentUser?.accountTag]);
+  }, [mode, token, currentUser?.activeMode, currentUser?.accountTag]);
 
   const displayedCityStatus = useMemo(() => {
     if (mode === "demo") {
@@ -855,7 +935,7 @@ export default function App() {
     const found = fighters.find((f) => f.userId === userId);
     if (found) {
       setSelectedFighter(found);
-      if (!isWatcherAccount) setActiveTab("radar");
+      if (!isInWatcherMode) setActiveTab("radar");
     } else {
       showToast("FIGHTER IS CURRENTLY OUTSIDE 10 KM RADAR");
     }
@@ -945,10 +1025,12 @@ export default function App() {
     if (modeRef.current === "live") {
       const socket = getSparSocket();
       if (next) {
-        socket?.connect();
+        if (myCoordsRef.current) {
+          socket?.emit("radar:ping", myCoordsRef.current);
+        }
         showToast("BACK ONLINE [10 KM RADAR]");
       } else {
-        socket?.disconnect();
+        socket?.emit("radar:leave");
         showToast("RADAR PAUSED (HIDDEN)");
       }
       return;
@@ -986,7 +1068,7 @@ export default function App() {
       showToast("WAITING FOR GPS FIX…");
       return;
     }
-    if (isWatcherAccount) {
+    if (isInWatcherMode) {
       sock.emit("watcher:ping", myCoordsRef.current);
       showToast("WATCHER GPS PING SENT!");
     } else {
@@ -1015,20 +1097,21 @@ export default function App() {
     );
   }
 
-  // Dedicated read-only shell for SPECTATOR accounts (zero radar, GPS, or Watcher controls)
-  if (isSpectatorAccount) {
+  // Dedicated watch-only dashboard whenever activeMode === "USER"
+  if (isInUserMode) {
     return (
-      <SpectatorDashboard
+      <UserDashboard
         currentUser={currentUser}
         liveMatches={liveMatches}
         leaderboard={leaderboard}
         mode={mode}
         socketConnected={socketConnected}
         loadingLive={loadingLive}
+        switchingMode={switchingMode}
         onRefreshLive={() => {
           if (token) void refreshLiveMatches(token);
         }}
-        onUpgradeToFighter={handleUpgradeToFighter}
+        onSwitchMode={handleSwitchMode}
         onLogout={handleLogout}
       />
     );
@@ -1048,7 +1131,7 @@ export default function App() {
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-[#12132A] overflow-hidden">
       <Navbar
-        activeTab={isWatcherAccount && activeTab === "radar" ? "watchers" : activeTab}
+        activeTab={isInWatcherMode && activeTab === "radar" ? "watchers" : activeTab}
         onSelectTab={setActiveTab}
         currentUser={currentUser}
         city={currentUser.city}
@@ -1057,14 +1140,14 @@ export default function App() {
         mode={mode}
         socketConnected={socketConnected}
         onLogout={handleLogout}
-        onPromoteToWatcher={handlePromoteToWatcher}
-        promoting={promoting}
+        onSwitchMode={handleSwitchMode}
+        switchingMode={switchingMode}
         onToggleOnline={handleToggleOnline}
       />
 
       <main className="relative flex-1 min-h-0 w-full overflow-hidden">
-        {/* DEDICATED WATCHER INTERFACE */}
-        {isWatcherAccount &&
+        {/* DEDICATED WATCHER INTERFACE (only when activeMode === "WATCHER") */}
+        {isInWatcherMode &&
           (activeTab === "watchers" || activeTab === "radar" || activeTab === "matches") && (
             <WatcherDashboard
               currentUser={currentUser}
@@ -1107,8 +1190,8 @@ export default function App() {
             />
           )}
 
-        {/* STANDARD FIGHTER RADAR */}
-        {!isWatcherAccount && activeTab === "radar" && (
+        {/* STANDARD FIGHTER RADAR (for FIGHTER or WATCHER currently in FIGHTER mode) */}
+        {!isInWatcherMode && activeTab === "radar" && (
           <div className="relative w-full h-full">
             <RadarMap
               fighters={fighters}
@@ -1177,7 +1260,7 @@ export default function App() {
           </div>
         )}
 
-        {!isWatcherAccount && activeTab === "matches" && (
+        {!isInWatcherMode && activeTab === "matches" && (
           <MatchesView
             matches={matches}
             onCancelMatch={handleCancelMatch}
@@ -1195,14 +1278,12 @@ export default function App() {
           />
         )}
 
-        {!isWatcherAccount && activeTab === "watchers" && (
-          <WatcherApplyView
+        {!isInWatcherMode && !isWatcherAccount && activeTab === "watchers" && (
+          <WatcherApplication
             currentUser={currentUser}
             cityStatus={displayedCityStatus}
             mode={mode}
             onSubmitApplication={handleSubmitWatcherApplication}
-            onPromoteToWatcher={handlePromoteToWatcher}
-            promoting={promoting}
           />
         )}
 
@@ -1216,8 +1297,6 @@ export default function App() {
             geoStatus={geoStatus}
             onPingRadar={handlePingRadar}
             onLogout={handleLogout}
-            onPromoteToWatcher={handlePromoteToWatcher}
-            promoting={promoting}
           />
         )}
 

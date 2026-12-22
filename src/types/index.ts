@@ -22,7 +22,10 @@
 
 export type WatcherTier = 0 | 1 | 2 | 3;
 
-export type AccountTag = "SPECTATOR" | "FIGHTER" | "WATCHER";
+export type AccountTag = "USER" | "FIGHTER" | "WATCHER";
+export type ActiveMode = "USER" | "FIGHTER" | "WATCHER";
+
+export const MIN_WATCHER_RANK = 5;
 
 export type WatcherApplicationStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 
@@ -67,6 +70,7 @@ export interface PublicFighterCard {
   conductScore?: number;
   watcherTier: WatcherTier;
   accountTag?: AccountTag;
+  activeMode?: ActiveMode;
   watcherApplication?: WatcherApplication;
   city: string;
   fuzzedCoords: Coordinates;
@@ -254,6 +258,7 @@ export interface BackendUser {
   conductScore?: number;
   watcherTier: WatcherTier;
   accountTag: AccountTag;
+  activeMode?: ActiveMode;
   watcherApplication?: WatcherApplication;
 }
 
@@ -298,4 +303,5 @@ export interface AuthUser {
   rank: number;
   watcherTier: WatcherTier;
   accountTag: AccountTag;
+  activeMode: ActiveMode;
 }

@@ -78,7 +78,7 @@ function AuthEmblem() {
 
 export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
-  const [signupRole, setSignupRole] = useState<"FIGHTER" | "SPECTATOR">("FIGHTER");
+  const [signupRole, setSignupRole] = useState<"FIGHTER" | "USER">("FIGHTER");
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,9 +114,9 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
       if (mode === "login") {
         const res = await sparApi.login(email.trim(), password);
         onAuthenticated(res.token);
-      } else if (signupRole === "SPECTATOR") {
+      } else if (signupRole === "USER") {
         const res = await sparApi.signup({
-          accountTag: "SPECTATOR",
+          accountTag: "USER",
           email: email.trim(),
           password,
           callSign: callSign.trim(),
@@ -289,24 +289,29 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
                     <button
                       type="button"
                       onClick={() => {
-                        setSignupRole("SPECTATOR");
+                        setSignupRole("USER");
                         setError(null);
                       }}
                       className={[
                         "comic-btn cursor-pointer py-2 px-2 font-display text-[11px] font-bold uppercase flex items-center justify-center gap-1.5 leading-tight",
-                        signupRole === "SPECTATOR"
+                        signupRole === "USER"
                           ? "bg-[#00F0FF] text-black"
                           : "bg-[#FFFDF5] text-black hover:bg-[#e0fcff]",
                       ].join(" ")}
                     >
                       <Tv className="w-4 h-4 shrink-0" strokeWidth={2.6} />
-                      JUST WATCHING
+                      USER (WATCH ONLY)
                     </button>
                   </div>
+                  {signupRole === "USER" && (
+                    <div className="bg-[#00F0FF]/20 border-2 border-black px-2.5 py-1.5 font-display text-[10px] font-bold uppercase text-black leading-snug">
+                      User accounts are watch-only and cannot switch to Fighter or Watcher.
+                    </div>
+                  )}
                 </div>
               )}
 
-              {mode === "signup" && signupRole === "SPECTATOR" && (
+              {mode === "signup" && signupRole === "USER" && (
                 <label className="flex flex-col gap-1">
                   <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] flex items-center gap-1">
                     <Eye className="w-3.5 h-3.5" /> USERNAME (CALL SIGN)
@@ -464,8 +469,8 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
                   ? "CONNECTING…"
                   : mode === "login"
                     ? "ENTER SPAR"
-                    : signupRole === "SPECTATOR"
-                      ? "WATCH LIVE FIGHTS"
+                    : signupRole === "USER"
+                      ? "CREATE WATCH-ONLY ACCOUNT"
                       : "REGISTER & DROP IN"}
               </button>
             </form>
