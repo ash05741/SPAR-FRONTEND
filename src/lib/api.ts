@@ -1,4 +1,12 @@
-import type { AuthUser, BackendUser, CityStatus, LeaderboardEntry } from "../types";
+import type {
+  AuthUser,
+  BackendUser,
+  CityStatus,
+  LeaderboardEntry,
+  LiveFightEntry,
+  WatcherApplication,
+  WatcherSettings,
+} from "../types";
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/$/, "") || "http://localhost:5000";
@@ -87,16 +95,26 @@ export const sparApi = {
     return res.json();
   },
 
-  async signup(payload: {
-    email: string;
-    password: string;
-    callSign: string;
-    realName: string;
-    heightCm: number;
-    weightKg: number;
-    fightingStyle?: string;
-    city: string;
-  }): Promise<{ token: string; user: AuthUser }> {
+  async signup(
+    payload:
+      | {
+          accountTag: "SPECTATOR";
+          email: string;
+          password: string;
+          callSign: string;
+        }
+      | {
+          accountTag: "FIGHTER";
+          email: string;
+          password: string;
+          callSign: string;
+          realName: string;
+          heightCm: number;
+          weightKg: number;
+          fightingStyle?: string;
+          city: string;
+        }
+  ): Promise<{ token: string; user: AuthUser }> {
     const res = await fetch(`${API_BASE_URL}/api/auth/signup`, {
       method: "POST",
       headers: authHeaders(),
@@ -146,6 +164,82 @@ export const sparApi = {
     });
     if (!res.ok)
       throw await parseError(res, `Promotion failed (${res.status})`);
+    return res.json();
+  },
+
+  async getWatcherApplication(token: string): Promise<{
+    accountTag: "FIGHTER" | "WATCHER";
+    watcherTier: 0 | 1 | 2 | 3;
+    totalMatches: number;
+    conductScore: number;
+    watcherApplication: WatcherApplication;
+  }> {
+    const res = await fetch(`${API_BASE_URL}/api/users/watcher-application`, {
+      headers: authHeaders(token),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Failed to load Watcher application (${res.status})`);
+    return res.json();
+  },
+
+  async applyForWatcher(
+    token: string,
+    payload: {
+      experience: string;
+      reason: string;
+      agreedToRules: boolean;
+    }
+  ): Promise<{
+    message: string;
+    watcherApplication: WatcherApplication;
+    user: BackendUser;
+  }> {
+    const res = await fetch(`${API_BASE_URL}/api/users/apply-watcher`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Application submission failed (${res.status})`);
+    return res.json();
+  },
+
+  async getWatcherSettings(token: string): Promise<WatcherSettings> {
+    const res = await fetch(`${API_BASE_URL}/api/users/watcher-settings`, {
+      headers: authHeaders(token),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Watcher settings denied (${res.status})`);
+    return res.json();
+  },
+
+  async upgradeToFighter(
+    token: string,
+    payload: {
+      realName: string;
+      verifiedFaceUrl?: string;
+      heightCm: number;
+      weightKg: number;
+      fightingStyle?: string;
+      city: string;
+    }
+  ): Promise<{ message: string; user: BackendUser }> {
+    const res = await fetch(`${API_BASE_URL}/api/users/upgrade-to-fighter`, {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Upgrade to Fighter failed (${res.status})`);
+    return res.json();
+  },
+
+  async getLiveMatches(token: string): Promise<{ matches: LiveFightEntry[] }> {
+    const res = await fetch(`${API_BASE_URL}/api/matches/live`, {
+      headers: authHeaders(token),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Failed to load live fights (${res.status})`);
     return res.json();
   },
 };

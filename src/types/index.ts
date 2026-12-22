@@ -22,7 +22,26 @@
 
 export type WatcherTier = 0 | 1 | 2 | 3;
 
-export type AccountTag = "FIGHTER" | "WATCHER";
+export type AccountTag = "SPECTATOR" | "FIGHTER" | "WATCHER";
+
+export type WatcherApplicationStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
+
+export interface WatcherApplication {
+  status: WatcherApplicationStatus;
+  experience: string;
+  reason: string;
+  agreedToRules: boolean;
+  submittedAt?: string;
+}
+
+export interface WatcherSettings {
+  role: "WATCHER";
+  canStream: boolean;
+  canDispatch: boolean;
+  dispatchRadiusPolicy: string;
+  offerTimeoutSeconds: number;
+  requiredChecklistItems: number;
+}
 
 export interface Coordinates {
   lat: number;
@@ -45,8 +64,10 @@ export interface PublicFighterCard {
   wins: number;
   losses: number;
   totalMatches: number;
+  conductScore?: number;
   watcherTier: WatcherTier;
   accountTag?: AccountTag;
+  watcherApplication?: WatcherApplication;
   city: string;
   fuzzedCoords: Coordinates;
   distanceKm?: number;
@@ -63,6 +84,8 @@ export interface LeaderboardEntry {
   _id: string;
   callSign: string;
   avatarUrl: string;
+  heightCm?: number;
+  weightKg?: number;
   rank: number;
   xp: number;
   wins: number;
@@ -70,6 +93,31 @@ export interface LeaderboardEntry {
   totalMatches: number;
   watcherTier: WatcherTier;
   fightingStyle: string;
+  accountTag?: AccountTag;
+}
+
+export interface LiveFightPublicFighter {
+  userId: string;
+  callSign: string;
+  avatarUrl: string;
+  heightCm: number;
+  weightKg: number;
+  fightingStyle: string;
+  rank: number;
+  wins: number;
+  losses: number;
+}
+
+export interface LiveFightEntry {
+  matchId: string;
+  city: string;
+  stream: {
+    isLive: boolean;
+    startedAt: string | null;
+    watcherCallSign: string;
+  };
+  fighterA: LiveFightPublicFighter;
+  fighterB: LiveFightPublicFighter;
 }
 
 export type MatchStatus =
@@ -194,8 +242,8 @@ export interface BackendUser {
   email?: string;
   callSign: string;
   avatarUrl: string;
-  heightCm: number;
-  weightKg: number;
+  heightCm?: number;
+  weightKg?: number;
   fightingStyle: string;
   city: string;
   rank: number;
@@ -206,6 +254,7 @@ export interface BackendUser {
   conductScore?: number;
   watcherTier: WatcherTier;
   accountTag: AccountTag;
+  watcherApplication?: WatcherApplication;
 }
 
 /** Backend ActiveFighter shape broadcast on `radar:update`. */
