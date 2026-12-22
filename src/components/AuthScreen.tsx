@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Eye, Lock, Play, RefreshCw, Shield, Zap } from "lucide-react";
+import { AlertTriangle, Eye, Lock, Play, RefreshCw, Shield, Swords, Tv, Zap } from "lucide-react";
 import { API_BASE_URL, ApiError, sparApi } from "../lib/api";
 
 interface AuthScreenProps {
@@ -78,6 +78,7 @@ function AuthEmblem() {
 
 export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
+  const [signupRole, setSignupRole] = useState<"FIGHTER" | "SPECTATOR">("FIGHTER");
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -113,8 +114,17 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
       if (mode === "login") {
         const res = await sparApi.login(email.trim(), password);
         onAuthenticated(res.token);
+      } else if (signupRole === "SPECTATOR") {
+        const res = await sparApi.signup({
+          accountTag: "SPECTATOR",
+          email: email.trim(),
+          password,
+          callSign: callSign.trim(),
+        });
+        onAuthenticated(res.token);
       } else {
         const res = await sparApi.signup({
+          accountTag: "FIGHTER",
           email: email.trim(),
           password,
           callSign: callSign.trim(),
@@ -254,6 +264,66 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
             )}
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+              {mode === "signup" && (
+                <div className="flex flex-col gap-1.5 pb-1">
+                  <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em]">
+                    ACCOUNT TYPE
+                  </span>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupRole("FIGHTER");
+                        setError(null);
+                      }}
+                      className={[
+                        "comic-btn cursor-pointer py-2 px-2 font-display text-[12px] font-bold uppercase flex items-center justify-center gap-1.5",
+                        signupRole === "FIGHTER"
+                          ? "bg-[#FFE600] text-black"
+                          : "bg-[#FFFDF5] text-black hover:bg-[#fff6bf]",
+                      ].join(" ")}
+                    >
+                      <Swords className="w-4 h-4 shrink-0" strokeWidth={2.6} />
+                      FIGHTER
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupRole("SPECTATOR");
+                        setError(null);
+                      }}
+                      className={[
+                        "comic-btn cursor-pointer py-2 px-2 font-display text-[11px] font-bold uppercase flex items-center justify-center gap-1.5 leading-tight",
+                        signupRole === "SPECTATOR"
+                          ? "bg-[#00F0FF] text-black"
+                          : "bg-[#FFFDF5] text-black hover:bg-[#e0fcff]",
+                      ].join(" ")}
+                    >
+                      <Tv className="w-4 h-4 shrink-0" strokeWidth={2.6} />
+                      JUST WATCHING
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {mode === "signup" && signupRole === "SPECTATOR" && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em] flex items-center gap-1">
+                    <Eye className="w-3.5 h-3.5" /> USERNAME (CALL SIGN)
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    minLength={3}
+                    maxLength={20}
+                    value={callSign}
+                    onChange={(e) => setCallSign(e.target.value)}
+                    placeholder="RING_FAN_99"
+                    className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold uppercase focus:outline-none focus:bg-[#00F0FF]/20"
+                  />
+                </label>
+              )}
+
               <label className="flex flex-col gap-1">
                 <span className="font-display text-[11px] font-bold uppercase tracking-[0.05em]">
                   EMAIL
@@ -283,7 +353,7 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
                 />
               </label>
 
-              {mode === "signup" && (
+              {mode === "signup" && signupRole === "FIGHTER" && (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="flex flex-col gap-1">
@@ -393,8 +463,10 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
                 {submitting
                   ? "CONNECTING…"
                   : mode === "login"
-                    ? "ENTER CITY RADAR"
-                    : "REGISTER & DROP IN"}
+                    ? "ENTER SPAR"
+                    : signupRole === "SPECTATOR"
+                      ? "WATCH LIVE FIGHTS"
+                      : "REGISTER & DROP IN"}
               </button>
             </form>
 
