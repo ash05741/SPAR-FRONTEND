@@ -775,6 +775,11 @@ export function ProfileView({
               >
                 TAG: {currentUser.accountTag ?? "FIGHTER"}
               </span>
+              {!isWatcherAccount && currentUser.watcherApplication?.status && currentUser.watcherApplication.status !== "NONE" && (
+                <span className="font-display text-[11px] font-bold uppercase bg-[#FFFDF5] border-2 border-black px-2 py-0.5">
+                  WATCHER APP: {currentUser.watcherApplication.status}
+                </span>
+              )}
             </div>
 
             {canGraduate && onPromoteToWatcher && (

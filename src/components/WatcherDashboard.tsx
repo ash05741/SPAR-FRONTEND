@@ -21,6 +21,7 @@ import type {
   MatchOutcome,
   MatchSummary,
   PublicFighterCard,
+  WatcherSettings,
 } from "../types";
 import { resolveAvatarUrl } from "../data/avatars";
 import {
@@ -38,6 +39,7 @@ interface WatcherDashboardProps {
   socketConnected: boolean;
   geoStatus: string;
   userCoords: Coordinates;
+  watcherSettings?: WatcherSettings | null;
   dispatchOffer: DispatchOffer | null;
   claimedMatch: MatchSummary | null;
   onToggleWatcher: () => void;
@@ -118,6 +120,7 @@ export function WatcherDashboard({
   socketConnected,
   geoStatus,
   userCoords,
+  watcherSettings = null,
   dispatchOffer,
   claimedMatch,
   onToggleWatcher,
@@ -259,6 +262,20 @@ export function WatcherDashboard({
             </div>
           </div>
         </div>
+
+        {/* Verified Watcher-Only Settings Strip */}
+        {watcherSettings && (
+          <div className="bg-[#181A38] text-[#FFFDF5] border-[3px] border-black shadow-[4px_4px_0px_#000] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 font-display text-[11px] font-bold uppercase">
+            <span className="text-[#00F0FF]">
+              ✓ WATCHER ACCESS VERIFIED ({watcherSettings.role})
+            </span>
+            <span className="text-[#FFE600]">
+              {watcherSettings.offerTimeoutSeconds}S OFFER WINDOW •{" "}
+              {watcherSettings.requiredChecklistItems}-ITEM CHECKLIST • STREAM{" "}
+              {watcherSettings.canStream ? "UNLOCKED" : "LOCKED"}
+            </span>
+          </div>
+        )}
 
         {/* Waiting state when no active bout */}
         {!claimedMatch && (

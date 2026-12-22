@@ -25,11 +25,17 @@ const DESKTOP_TABS: { id: NavTab; label: string }[] = [
   { id: "history", label: "HISTORY" },
 ];
 
-const MOBILE_TABS: { id: NavTab; label: string; icon: typeof Crosshair }[] = [
+const MOBILE_FIGHTER_TABS: { id: NavTab; label: string; icon: typeof Crosshair }[] = [
   { id: "radar", label: "RADAR", icon: Crosshair },
   { id: "matches", label: "MATCHES", icon: Swords },
   { id: "leaderboard", label: "LEADERBOARD", icon: Trophy },
-  { id: "watchers", label: "WATCHERS", icon: Glasses },
+  { id: "watchers", label: "APPLY", icon: Glasses },
+  { id: "profile", label: "PROFILE", icon: User },
+];
+
+const MOBILE_WATCHER_TABS: { id: NavTab; label: string; icon: typeof Crosshair }[] = [
+  { id: "watchers", label: "DISPATCH", icon: Glasses },
+  { id: "leaderboard", label: "LEADERBOARD", icon: Trophy },
   { id: "profile", label: "PROFILE", icon: User },
 ];
 
@@ -118,7 +124,12 @@ export function Navbar({
         { id: "leaderboard" as NavTab, label: "LEADERBOARD" },
         { id: "history" as NavTab, label: "HISTORY" },
       ]
-    : DESKTOP_TABS;
+    : DESKTOP_TABS.map((t) =>
+        t.id === "watchers" ? { ...t, label: "BECOME WATCHER" } : t
+      );
+  const visibleMobileTabs = isWatcherAccount
+    ? MOBILE_WATCHER_TABS
+    : MOBILE_FIGHTER_TABS;
   return (
     <>
       {/* Desktop Top Navbar */}
@@ -302,7 +313,7 @@ export function Navbar({
         aria-label="Mobile"
         className="flex lg:hidden fixed bottom-0 left-0 right-0 z-40 h-[62px] bg-[#FFFDF5] border-t-[3px] border-black items-stretch justify-around px-1 pb-[env(safe-area-inset-bottom)]"
       >
-        {MOBILE_TABS.map((tab) => {
+        {visibleMobileTabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
