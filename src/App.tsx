@@ -5,6 +5,7 @@ import { CitySidebar } from "./components/CitySidebar";
 import { RadarMap } from "./components/RadarMap";
 import { OpponentCard } from "./components/OpponentCard";
 import { AuthScreen } from "./components/AuthScreen";
+import { LandingPage } from "./components/LandingPage";
 import { MatchFlowModal } from "./components/MatchFlowModal";
 import { WatcherDashboard } from "./components/WatcherDashboard";
 import { WatcherApplication } from "./components/WatcherApplication";
@@ -121,6 +122,7 @@ export default function App() {
       return null;
     }
   });
+  const [authView, setAuthView] = useState<"landing" | "login" | "signup">("landing");
   const [mode, setMode] = useState<ConnectionMode>("live");
   const [bootstrapping, setBootstrapping] = useState<boolean>(Boolean(token));
 
@@ -268,6 +270,7 @@ export default function App() {
     setActiveModalMatchId(null);
     setMyCoords(null);
     setGeoStatus("ACQUIRING GPS…");
+    setAuthView("landing");
     setMode("live");
     try {
       window.localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -1089,8 +1092,18 @@ export default function App() {
   }
 
   if (!currentUser) {
+    if (authView === "landing") {
+      return (
+        <LandingPage
+          onLogin={() => setAuthView("login")}
+          onSignup={() => setAuthView("signup")}
+        />
+      );
+    }
     return (
       <AuthScreen
+        initialMode={authView}
+        onBack={() => setAuthView("landing")}
         onAuthenticated={handleAuthenticated}
         onEnterDemo={handleEnterDemo}
       />

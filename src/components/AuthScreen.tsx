@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, Eye, Lock, Play, RefreshCw, Shield, Swords, Tv, Zap } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Eye, Lock, Play, RefreshCw, Shield, Swords, Tv, Zap } from "lucide-react";
 import { API_BASE_URL, ApiError, sparApi } from "../lib/api";
 
 interface AuthScreenProps {
   onAuthenticated: (token: string) => void;
   onEnterDemo: () => void;
+  initialMode?: "login" | "signup";
+  onBack?: () => void;
 }
 
 const FIGHTING_STYLES = [
@@ -76,8 +78,13 @@ function AuthEmblem() {
   );
 }
 
-export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export function AuthScreen({
+  onAuthenticated,
+  onEnterDemo,
+  initialMode = "login",
+  onBack,
+}: AuthScreenProps) {
+  const [mode, setMode] = useState<"login" | "signup">(initialMode);
   const [signupRole, setSignupRole] = useState<"FIGHTER" | "USER">("FIGHTER");
   const [apiHealthy, setApiHealthy] = useState<boolean | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -166,6 +173,16 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
       />
 
       <div className="relative z-10 w-full max-w-[460px] flex flex-col gap-4">
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="self-start comic-btn cursor-pointer bg-[#FFFDF5] hover:bg-[#00F0FF] px-3 py-1 font-display text-[11px] font-bold uppercase flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.8} />
+            Back to Home
+          </button>
+        )}
         {/* Brand Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="bg-[#FFE600] border-[3px] border-black shadow-[5px_5px_0px_#000] px-4 py-2.5 flex items-center gap-3 -rotate-1">
