@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Map as MapLibreMap, Marker } from "maplibre-gl";
+import { Map as MapLibreMap, Marker, setWorkerUrl } from "maplibre-gl";
+import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Compass, Layers, Minus, Plus, Radio, ShieldAlert } from "lucide-react";
+
+// Explicitly point MapLibre GL at the Vite-emitted worker bundle so it loads cleanly in production (Vercel)
+setWorkerUrl(maplibreWorkerUrl);
 import type { Coordinates, MatchLocationPin, PublicFighterCard } from "../types";
 import { MAP_STYLE_DARK, MAP_STYLE_POSITRON } from "../data/mockData";
 
