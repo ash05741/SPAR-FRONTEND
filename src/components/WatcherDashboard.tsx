@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckSquare,
   Glasses,
+  Loader2,
   MapPin,
   Navigation,
   Radio,
@@ -24,6 +25,8 @@ import type {
   WatcherSettings,
 } from "../types";
 import { resolveAvatarUrl } from "../data/avatars";
+import { sparApi } from "../lib/api";
+import { MatchLiveStream } from "./MatchLiveStream";
 import {
   cmToFeetInches,
   formatCityDisplay,
@@ -33,6 +36,7 @@ import {
 } from "../utils/formatters";
 
 interface WatcherDashboardProps {
+  authToken: string | null;
   currentUser: PublicFighterCard;
   cityStatus: CityStatus;
   watcherOnline: boolean;
@@ -114,6 +118,7 @@ function DossierCard({
 }
 
 export function WatcherDashboard({
+  authToken,
   currentUser,
   cityStatus,
   watcherOnline,
@@ -144,6 +149,62 @@ export function WatcherDashboard({
   });
   const [secondsLeft, setSecondsLeft] = useState(25);
 
+  const [streamCreds, setStreamCreds] = useState<{
+    matchId: string;
+    token: string;
+    wsUrl: string;
+  } | null>(null);
+  const [startingStream, setStartingStream] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
+
+  const claimedMatchId = claimedMatch?.matchId ?? null;
+  const claimedMatchStatus = claimedMatch?.status ?? null;
+  const isStreaming = Boolean(claimedMatch?.stream?.isLive);
+
+  const isLiveRef = useRef(false);
+  isLiveRef.current = Boolean(streamCreds) || isStreaming;
+
+  const currentMatchIdRef = useRef<string | null>(null);
+  currentMatchIdRef.current = claimedMatchId;
+
+  const pendingStreamMatchIdRef = useRef<string | null>(null);
+  const pendingTimerRef = useRef<number | null>(null);
+
+  const clearPendingStream = useCallback(() => {
+    pendingStreamMatchIdRef.current = null;
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+  }, []);
+
+  const requestStreamToken = useCallback(
+    async (matchId: string) => {
+      if (!authToken) return;
+      setStreamError(null);
+      setStartingStream(true);
+      try {
+        const creds = await sparApi.getStreamToken(authToken, matchId);
+        if (currentMatchIdRef.current !== matchId) return;
+        setStreamCreds({
+          matchId,
+          token: creds.token,
+          wsUrl: creds.wsUrl,
+        });
+      } catch (err) {
+        if (currentMatchIdRef.current !== matchId) return;
+        setStreamError(
+          err instanceof Error ? err.message : "Could not start live stream"
+        );
+      } finally {
+        if (currentMatchIdRef.current === matchId) {
+          setStartingStream(false);
+        }
+      }
+    },
+    [authToken]
+  );
+
   // Sync pin defaults whenever GPS updates (only before pin is locked)
   useEffect(() => {
     if (!claimedMatch || claimedMatch.status === "SEARCHING_WATCHER") {
@@ -160,7 +221,47 @@ export function WatcherDashboard({
       noWeapons: false,
       soloConfirmed: false,
     });
-  }, [claimedMatch?.matchId]);
+  }, [claimedMatchId]);
+
+  // Clear local LiveKit session when match ends, cancels, or changes
+  useEffect(() => {
+    if (!claimedMatchId || claimedMatchStatus !== "LIVE") {
+      clearPendingStream();
+      isLiveRef.current = false;
+      setStreamCreds(null);
+      setStreamError(null);
+      setStartingStream(false);
+      return;
+    }
+    if (
+      pendingStreamMatchIdRef.current &&
+      pendingStreamMatchIdRef.current !== claimedMatchId
+    ) {
+      clearPendingStream();
+      setStartingStream(false);
+    }
+    setStreamCreds((curr) =>
+      curr && curr.matchId !== claimedMatchId ? null : curr
+    );
+  }, [claimedMatchId, claimedMatchStatus, clearPendingStream]);
+
+  // Fetch the LiveKit token only AFTER the backend marks the stream live
+  useEffect(() => {
+    if (!claimedMatchId || !isStreaming) return;
+    if (pendingStreamMatchIdRef.current !== claimedMatchId) return;
+
+    clearPendingStream();
+    void requestStreamToken(claimedMatchId);
+  }, [claimedMatchId, isStreaming, clearPendingStream, requestStreamToken]);
+
+  // Clean up any pending timer on unmount
+  useEffect(() => {
+    return () => {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+      }
+    };
+  }, []);
 
   // Live 25-second dispatch offer countdown timer
   useEffect(() => {
@@ -178,13 +279,57 @@ export function WatcherDashboard({
     return () => window.clearInterval(id);
   }, [dispatchOffer]);
 
+  const handleGoLive = async () => {
+    if (!claimedMatch || startingStream) return;
+    if (!authToken) {
+      onStreamStart(claimedMatch.matchId);
+      return;
+    }
+
+    // Already live on backend (e.g. reconnecting camera) -> fetch token right away
+    if (isStreaming) {
+      await requestStreamToken(claimedMatch.matchId);
+      return;
+    }
+
+    // Tell backend to flip stream.isLive = true FIRST; useEffect fetches the token once it confirms
+    setStreamError(null);
+    setStartingStream(true);
+    pendingStreamMatchIdRef.current = claimedMatch.matchId;
+    onStreamStart(claimedMatch.matchId);
+
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current);
+    }
+    pendingTimerRef.current = window.setTimeout(() => {
+      if (pendingStreamMatchIdRef.current === claimedMatch.matchId) {
+        clearPendingStream();
+        setStartingStream(false);
+        setStreamError(
+          "Stream did not go live in time. Check your socket connection and try again."
+        );
+      }
+    }, 8000);
+  };
+
+  const handleEndStream = () => {
+    clearPendingStream();
+    setStartingStream(false);
+    const matchId = streamCreds?.matchId ?? claimedMatch?.matchId;
+    const shouldStop = isLiveRef.current;
+    isLiveRef.current = false;
+    setStreamCreds(null);
+    setStreamError(null);
+    if (shouldStop && matchId) {
+      onStreamStop(matchId);
+    }
+  };
+
   const allFourChecked =
     checklist.fightersGenuine &&
     checklist.identityVerified &&
     checklist.noWeapons &&
     checklist.soloConfirmed;
-
-  const isStreaming = Boolean(claimedMatch?.stream?.isLive);
 
   return (
     <div className="w-full h-full overflow-y-auto spar-scroll p-4 pb-24 lg:p-6 lg:pb-8">
@@ -481,7 +626,7 @@ export function WatcherDashboard({
                   <Video className="w-5 h-5 text-[#FF3366]" strokeWidth={2.6} />
                   3. WATCHER-ONLY LIVE STREAM &amp; RESULT
                 </h3>
-                {isStreaming ? (
+                {isStreaming || streamCreds ? (
                   <span className="bg-[#FF3366] text-white border-2 border-black px-2 py-0.5 font-display text-[10px] font-bold uppercase animate-pulse">
                     ● BROADCASTING LIVE
                   </span>
@@ -492,21 +637,46 @@ export function WatcherDashboard({
                 )}
               </div>
 
+              {streamCreds && (
+                <MatchLiveStream
+                  wsUrl={streamCreds.wsUrl}
+                  token={streamCreds.token}
+                  mode="broadcast"
+                  onLeave={handleEndStream}
+                />
+              )}
+
+              {streamError && (
+                <div className="bg-[#FF3366]/15 border-2 border-[#FF3366] px-3 py-2 font-display text-[12px] font-bold uppercase text-[#991b1b]">
+                  {streamError}
+                </div>
+              )}
+
               <div className="flex flex-wrap gap-3">
-                {!isStreaming ? (
+                {!streamCreds && (
                   <button
                     type="button"
-                    disabled={claimedMatch.status !== "LIVE"}
-                    onClick={() => onStreamStart(claimedMatch.matchId)}
+                    disabled={claimedMatch.status !== "LIVE" || startingStream}
+                    onClick={handleGoLive}
                     className="comic-btn cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex-1 min-w-[200px] bg-[#FF3366] text-white py-2.5 px-4 font-display text-[14px] font-bold uppercase flex items-center justify-center gap-2"
                   >
-                    <Video className="w-4 h-4" strokeWidth={2.6} />
-                    GO LIVE ON SPAR
+                    {startingStream ? (
+                      <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.6} />
+                    ) : (
+                      <Video className="w-4 h-4" strokeWidth={2.6} />
+                    )}
+                    {startingStream
+                      ? "CONNECTING CAMERA…"
+                      : isStreaming
+                        ? "RECONNECT CAMERA"
+                        : "GO LIVE ON SPAR"}
                   </button>
-                ) : (
+                )}
+
+                {(isStreaming || streamCreds) && (
                   <button
                     type="button"
-                    onClick={() => onStreamStop(claimedMatch.matchId)}
+                    onClick={handleEndStream}
                     className="comic-btn cursor-pointer flex-1 min-w-[200px] bg-[#18181B] text-[#FFE600] py-2.5 px-4 font-display text-[14px] font-bold uppercase flex items-center justify-center gap-2"
                   >
                     <VideoOff className="w-4 h-4" strokeWidth={2.6} />
@@ -528,7 +698,13 @@ export function WatcherDashboard({
                     key={outcome}
                     type="button"
                     disabled={claimedMatch.status !== "LIVE"}
-                    onClick={() => onSubmitResult(claimedMatch.matchId, outcome)}
+                    onClick={() => {
+                      clearPendingStream();
+                      isLiveRef.current = false;
+                      setStreamCreds(null);
+                      setStartingStream(false);
+                      onSubmitResult(claimedMatch.matchId, outcome);
+                    }}
                     className={[
                       "comic-btn cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed py-2 px-2 font-display text-[12px] font-bold uppercase",
                       bg,

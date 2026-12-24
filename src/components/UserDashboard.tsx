@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   Glasses,
+  Loader2,
   Lock,
   LogOut,
   Radio,
@@ -23,6 +24,8 @@ import type {
   PublicFighterCard,
 } from "../types";
 import { resolveAvatarUrl } from "../data/avatars";
+import { sparApi } from "../lib/api";
+import { MatchLiveStream } from "./MatchLiveStream";
 import {
   cmToFeetInches,
   formatCityDisplay,
@@ -32,6 +35,7 @@ import {
 } from "../utils/formatters";
 
 interface UserDashboardProps {
+  authToken: string | null;
   currentUser: PublicFighterCard;
   liveMatches: LiveFightEntry[];
   leaderboard: LeaderboardEntry[];
@@ -110,6 +114,7 @@ function FighterMiniCard({
  * - `WATCHER` accounts in USER mode see "BACK TO WATCHER HQ".
  */
 export function UserDashboard({
+  authToken,
   currentUser,
   liveMatches,
   leaderboard,
@@ -124,6 +129,64 @@ export function UserDashboard({
   const [tab, setTab] = useState<UserTab>("live");
   const [query, setQuery] = useState("");
   const [watchingMatch, setWatchingMatch] = useState<LiveFightEntry | null>(null);
+  const [viewerCreds, setViewerCreds] = useState<{
+    matchId: string;
+    token: string;
+    wsUrl: string;
+  } | null>(null);
+  const [loadingToken, setLoadingToken] = useState(false);
+  const [viewerError, setViewerError] = useState<string | null>(null);
+
+  const activeWatchIdRef = useRef<string | null>(null);
+
+  const handleCloseWatch = () => {
+    activeWatchIdRef.current = null;
+    setWatchingMatch(null);
+    setViewerCreds(null);
+    setViewerError(null);
+    setLoadingToken(false);
+  };
+
+  const handleWatchMatch = async (match: LiveFightEntry) => {
+    activeWatchIdRef.current = match.matchId;
+    setWatchingMatch(match);
+    setViewerCreds(null);
+    setViewerError(null);
+
+    if (!authToken) {
+      setViewerError("Live video requires a signed-in live session.");
+      return;
+    }
+
+    setLoadingToken(true);
+    try {
+      const creds = await sparApi.getStreamToken(authToken, match.matchId);
+      if (activeWatchIdRef.current !== match.matchId) return;
+      setViewerCreds({
+        matchId: match.matchId,
+        token: creds.token,
+        wsUrl: creds.wsUrl,
+      });
+    } catch (err) {
+      if (activeWatchIdRef.current !== match.matchId) return;
+      setViewerError(
+        err instanceof Error ? err.message : "Could not connect to live stream"
+      );
+    } finally {
+      if (activeWatchIdRef.current === match.matchId) {
+        setLoadingToken(false);
+      }
+    }
+  };
+
+  // Close the viewer modal if the Watcher ends the broadcast
+  useEffect(() => {
+    if (!watchingMatch) return;
+    const stillLive = liveMatches.some((m) => m.matchId === watchingMatch.matchId);
+    if (!stillLive) {
+      handleCloseWatch();
+    }
+  }, [liveMatches, watchingMatch]);
 
   const accountTag = currentUser.accountTag ?? "USER";
   const canReturnToFighter = accountTag === "FIGHTER";
@@ -365,7 +428,7 @@ export function UserDashboard({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setWatchingMatch(match)}
+                        onClick={() => handleWatchMatch(match)}
                         className="comic-btn cursor-pointer bg-[#FFE600] hover:bg-[#FF3366] hover:text-white px-4 py-2 font-display text-[13px] font-bold uppercase flex items-center gap-2"
                       >
                         <Video className="w-4 h-4" strokeWidth={2.6} />
@@ -583,7 +646,7 @@ export function UserDashboard({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setWatchingMatch(null)}
+                  onClick={handleCloseWatch}
                   aria-label="Close live stream"
                   className="comic-btn cursor-pointer w-8 h-8 bg-[#FFFDF5] flex items-center justify-center hover:bg-[#FFE600]"
                 >
@@ -591,17 +654,44 @@ export function UserDashboard({
                 </button>
               </div>
 
-              <div className="w-full aspect-video bg-[#12132A] border-[3px] border-black flex flex-col items-center justify-center text-[#FFFDF5] p-6 text-center gap-2">
-                <Video className="w-12 h-12 text-[#FFE600] animate-pulse" strokeWidth={2.2} />
-                <div className="font-display text-[20px] font-bold uppercase text-[#FFE600]">
-                  WATCHER STREAM CONNECTED ({watchingMatch.stream.watcherCallSign})
+              {viewerCreds ? (
+                <MatchLiveStream
+                  wsUrl={viewerCreds.wsUrl}
+                  token={viewerCreds.token}
+                  mode="view"
+                  onLeave={handleCloseWatch}
+                />
+              ) : (
+                <div className="w-full aspect-video bg-[#12132A] border-[3px] border-black flex flex-col items-center justify-center text-[#FFFDF5] p-6 text-center gap-2">
+                  {loadingToken ? (
+                    <>
+                      <Loader2 className="w-10 h-10 text-[#FFE600] animate-spin" strokeWidth={2.5} />
+                      <div className="font-display text-[18px] font-bold uppercase text-[#FFE600]">
+                        CONNECTING TO {watchingMatch.stream.watcherCallSign}…
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Video className="w-10 h-10 text-[#FF3366]" strokeWidth={2.4} />
+                      <div className="font-display text-[16px] font-bold uppercase text-[#FF3366]">
+                        {viewerError ?? "STREAM UNAVAILABLE"}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleWatchMatch(watchingMatch)}
+                        className="comic-btn cursor-pointer bg-[#FFE600] text-black px-4 py-1.5 font-display text-[12px] font-bold uppercase mt-1"
+                      >
+                        RETRY
+                      </button>
+                    </>
+                  )}
+                  <div className="font-sans text-xs text-[#FFFDF5]/70 max-w-md mt-1">
+                    Read-only feed for Bout #{watchingMatch.matchId.slice(-6).toUpperCase()}{" "}
+                    ({formatCityDisplay(watchingMatch.city)}). Exact meetup location and
+                    fighter private identities stay hidden.
+                  </div>
                 </div>
-                <div className="font-sans text-xs text-[#FFFDF5]/75 max-w-md">
-                  Read-only viewer feed for Bout #{watchingMatch.matchId.slice(-6).toUpperCase()}{" "}
-                  ({formatCityDisplay(watchingMatch.city)}). Exact meetup location and fighter
-                  private identities are hidden.
-                </div>
-              </div>
+              )}
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <FighterMiniCard
