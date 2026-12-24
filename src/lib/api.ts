@@ -38,9 +38,13 @@ async function parseError(res: Response, fallback: string): Promise<ApiError> {
   try {
     const body = (await res.json()) as {
       error?: string | Record<string, string[] | undefined>;
+      message?: string;
     };
     if (typeof body?.error === "string") {
       return new ApiError(body.error, res.status);
+    }
+    if (typeof body?.message === "string") {
+      return new ApiError(body.message, res.status);
     }
     if (body?.error && typeof body.error === "object") {
       const cleaned: Record<string, string[]> = {};
@@ -67,6 +71,8 @@ async function parseError(res: Response, fallback: string): Promise<ApiError> {
  * - GET  /api/auth/me
  * - GET  /api/leaderboard/:city
  * - GET  /api/leaderboard/:city/status
+ * - GET  /api/matches/live
+ * - POST /api/matches/:matchId/stream-token
  */
 export const sparApi = {
   async checkHealth(): Promise<boolean> {
@@ -99,22 +105,22 @@ export const sparApi = {
   async signup(
     payload:
       | {
-          accountTag: "USER";
-          email: string;
-          password: string;
-          callSign: string;
-        }
+        accountTag: "USER";
+        email: string;
+        password: string;
+        callSign: string;
+      }
       | {
-          accountTag: "FIGHTER";
-          email: string;
-          password: string;
-          callSign: string;
-          realName: string;
-          heightCm: number;
-          weightKg: number;
-          fightingStyle?: string;
-          city: string;
-        }
+        accountTag: "FIGHTER";
+        email: string;
+        password: string;
+        callSign: string;
+        realName: string;
+        heightCm: number;
+        weightKg: number;
+        fightingStyle?: string;
+        city: string;
+      }
   ): Promise<{ token: string; user: AuthUser }> {
     const res = await fetch(`${API_BASE_URL}/api/auth/signup`, {
       method: "POST",
@@ -237,6 +243,27 @@ export const sparApi = {
     });
     if (!res.ok)
       throw await parseError(res, `Failed to load live fights (${res.status})`);
+    return res.json();
+  },
+
+  async getStreamToken(
+    token: string,
+    matchId: string
+  ): Promise<{
+    token: string;
+    wsUrl: string;
+    roomName: string;
+    canPublish: boolean;
+  }> {
+    const res = await fetch(
+      `${API_BASE_URL}/api/matches/${encodeURIComponent(matchId)}/stream-token`,
+      {
+        method: "POST",
+        headers: authHeaders(token),
+      }
+    );
+    if (!res.ok)
+      throw await parseError(res, `Failed to get stream token (${res.status})`);
     return res.json();
   },
 };
