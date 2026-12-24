@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="#FFE600" stroke="#000" stroke-width="4" />
+  <g transform="translate(0 1) translate(32 31) scale(0.92) translate(-32 -31)">
+    <path d="M17 26C17 16 23.5 9 32 9C40.5 9 47 16 47 26C47 32 43.5 36.5 40 38.5V43H24V38.5C20.5 36.5 17 32 17 26Z" fill="#FFFDF5" stroke="#000" stroke-width="3.5" stroke-linejoin="round" />
+    <ellipse cx="26" cy="26" rx="4.2" ry="5" fill="#000" />
+    <ellipse cx="38" cy="26" rx="4.2" ry="5" fill="#000" />
+    <path d="M32 30L29.5 34.5H34.5L32 30Z" fill="#000" />
+    <path d="M28 39V43M32 39V43M36 39V43" stroke="#000" stroke-width="2.5" />
+    <path d="M10 43C8 37 13 31 19 33C23 34.5 26 39 24 46L17 51L10 43Z" fill="#FF3366" stroke="#000" stroke-width="3" stroke-linejoin="round" />
+    <rect x="15" y="46" width="10" height="7" rx="2" transform="rotate(-15 15 46)" fill="#FFE600" stroke="#000" stroke-width="2.8" />
+    <path d="M54 43C56 37 51 31 45 33C41 34.5 38 39 40 46L47 51L54 43Z" fill="#FF3366" stroke="#000" stroke-width="3" stroke-linejoin="round" />
+    <rect x="39" y="44" width="10" height="7" rx="2" transform="rotate(15 39 44)" fill="#FFE600" stroke="#000" stroke-width="2.8" />
+  </g>
+</svg>
