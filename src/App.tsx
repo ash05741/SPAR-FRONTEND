@@ -613,11 +613,11 @@ export default function App() {
         prev.map((m) =>
           m.matchId === matchId
             ? {
-                ...m,
-                watcherCallSign,
-                watcherCoords: watcherCoords ?? m.watcherCoords ?? null,
-                updatedAt: "JUST NOW",
-              }
+              ...m,
+              watcherCallSign,
+              watcherCoords: watcherCoords ?? m.watcherCoords ?? null,
+              updatedAt: "JUST NOW",
+            }
             : m
         )
       );
@@ -633,11 +633,11 @@ export default function App() {
         prev.map((m) =>
           m.matchId === matchId
             ? {
-                ...m,
-                watcherCallSign,
-                watcherCoords: { lat, lng },
-                updatedAt: "MOVING LIVE",
-              }
+              ...m,
+              watcherCallSign,
+              watcherCoords: { lat, lng },
+              updatedAt: "MOVING LIVE",
+            }
             : m
         )
       );
@@ -1101,6 +1101,7 @@ export default function App() {
   if (isInUserMode) {
     return (
       <UserDashboard
+        authToken={token}
         currentUser={currentUser}
         liveMatches={liveMatches}
         leaderboard={leaderboard}
@@ -1123,9 +1124,9 @@ export default function App() {
   const assignedWatcherMarker =
     trackedWatcherMatch?.watcherCallSign && trackedWatcherMatch?.watcherCoords
       ? {
-          callSign: trackedWatcherMatch.watcherCallSign,
-          coords: trackedWatcherMatch.watcherCoords,
-        }
+        callSign: trackedWatcherMatch.watcherCallSign,
+        coords: trackedWatcherMatch.watcherCoords,
+      }
       : null;
 
   return (
@@ -1150,6 +1151,7 @@ export default function App() {
         {isInWatcherMode &&
           (activeTab === "watchers" || activeTab === "radar" || activeTab === "matches") && (
             <WatcherDashboard
+              authToken={token}
               currentUser={currentUser}
               cityStatus={displayedCityStatus}
               watcherOnline={watcherOnline}
