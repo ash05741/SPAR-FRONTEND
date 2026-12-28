@@ -188,6 +188,25 @@ export const sparApi = {
     return res.json();
   },
 
+  async updateProfile(
+    token: string,
+    payload: {
+      heightCm?: number;
+      weightKg?: number;
+      fightingStyle?: string;
+      city?: string;
+    }
+  ): Promise<{ message: string; user: BackendUser; weightClass: string | null }> {
+    const res = await fetch(`${API_BASE_URL}/api/users/me`, {
+      method: "PATCH",
+      headers: authHeaders(token),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok)
+      throw await parseError(res, `Profile update failed (${res.status})`);
+    return res.json();
+  },
+
   async getWatcherApplication(token: string): Promise<{
     accountTag: "USER" | "FIGHTER" | "WATCHER";
     activeMode: ActiveMode;

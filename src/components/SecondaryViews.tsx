@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   Check,
   CheckSquare,
   Clock,
   Glasses,
+  Loader2,
   LogOut,
   MapPin,
+  Pencil,
   Radio,
   Search,
   ShieldCheck,
@@ -14,6 +16,7 @@ import {
   Trophy,
   Wifi,
   WifiOff,
+  X,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -709,6 +712,7 @@ export function ProfileView({
   geoStatus,
   onPingRadar,
   onLogout,
+  onUpdateProfile,
 }: {
   currentUser: PublicFighterCard;
   mode: ConnectionMode;
@@ -716,10 +720,88 @@ export function ProfileView({
   geoStatus: string;
   onPingRadar: () => void;
   onLogout: () => void;
+  onUpdateProfile: (payload: {
+    heightCm: number;
+    weightKg: number;
+    fightingStyle: string;
+    city: string;
+  }) => Promise<void>;
 }) {
   const rankTier = getRankTier(currentUser.rank);
   const winRate = getWinRate(currentUser.wins, currentUser.losses);
   const isWatcherAccount = currentUser.accountTag === "WATCHER";
+
+  const [editing, setEditing] = useState(false);
+  const [heightInput, setHeightInput] = useState(String(currentUser.heightCm || ""));
+  const [weightInput, setWeightInput] = useState(String(currentUser.weightKg || ""));
+  const [styleInput, setStyleInput] = useState(currentUser.fightingStyle || "");
+  const [cityInput, setCityInput] = useState(currentUser.city || "");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHeightInput(String(currentUser.heightCm || ""));
+    setWeightInput(String(currentUser.weightKg || ""));
+    setStyleInput(currentUser.fightingStyle || "");
+    setCityInput(currentUser.city || "");
+  }, [currentUser.heightCm, currentUser.weightKg, currentUser.fightingStyle, currentUser.city]);
+
+  const handleOpenEdit = () => {
+    setSaveError(null);
+    setSaveSuccess(null);
+    setHeightInput(String(currentUser.heightCm || ""));
+    setWeightInput(String(currentUser.weightKg || ""));
+    setStyleInput(currentUser.fightingStyle || "");
+    setCityInput(currentUser.city || "");
+    setEditing((v) => !v);
+  };
+
+  const handleSaveStats = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaveError(null);
+    setSaveSuccess(null);
+
+    const parsedHeight = Number(heightInput);
+    const parsedWeight = Number(weightInput);
+    const trimmedStyle = styleInput.trim();
+    const trimmedCity = cityInput.trim().toLowerCase();
+
+    if (!Number.isFinite(parsedHeight) || parsedHeight < 120 || parsedHeight > 250) {
+      setSaveError("Height must be a number between 120 cm and 250 cm.");
+      return;
+    }
+    if (!Number.isFinite(parsedWeight) || parsedWeight < 35 || parsedWeight > 200) {
+      setSaveError("Weight must be a number between 35 kg and 200 kg.");
+      return;
+    }
+    if (trimmedStyle.length < 2) {
+      setSaveError("Fighting style must be at least 2 characters.");
+      return;
+    }
+    if (trimmedCity.length < 2) {
+      setSaveError("City must be at least 2 characters.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await onUpdateProfile({
+        heightCm: parsedHeight,
+        weightKg: parsedWeight,
+        fightingStyle: trimmedStyle,
+        city: trimmedCity,
+      });
+      setSaveSuccess(`Saved — Weight class: ${getWeightClass(parsedWeight)}`);
+      setEditing(false);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Could not save profile stats."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="w-full h-full overflow-y-auto spar-scroll p-4 pb-24 lg:p-6 lg:pb-8">
@@ -738,8 +820,27 @@ export function ProfileView({
           </div>
 
           <div className="flex-1 text-center sm:text-left">
-            <div className="font-display text-[11px] font-bold uppercase text-black/75">
-              PUBLIC FIGHTER CARD // {formatCityDisplay(currentUser.city)}
+            <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+              <div className="font-display text-[11px] font-bold uppercase text-black/75">
+                PUBLIC FIGHTER CARD // {formatCityDisplay(currentUser.city)}
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenEdit}
+                className="comic-btn cursor-pointer bg-[#FFE600] hover:bg-[#00F0FF] px-2.5 py-1 font-display text-[10px] font-bold uppercase flex items-center gap-1"
+              >
+                {editing ? (
+                  <>
+                    <X className="w-3.5 h-3.5" strokeWidth={2.8} />
+                    CANCEL
+                  </>
+                ) : (
+                  <>
+                    <Pencil className="w-3.5 h-3.5" strokeWidth={2.6} />
+                    EDIT STATS
+                  </>
+                )}
+              </button>
             </div>
             <h1 className="font-display text-[36px] font-bold uppercase leading-none mt-0.5">
               {currentUser.callSign}
@@ -782,8 +883,130 @@ export function ProfileView({
               <StatTile label="RECORD" value={`${currentUser.wins}W-${currentUser.losses}L`} />
               <StatTile label="WIN RATE" value={`${winRate}%`} />
             </div>
+
+            {saveSuccess && !editing && (
+              <div className="mt-3 bg-[#4ADE80] border-2 border-black px-3 py-1.5 font-display text-[11px] font-bold uppercase text-black flex items-center justify-center sm:justify-start gap-1.5">
+                <Check className="w-4 h-4 shrink-0" strokeWidth={2.8} />
+                {saveSuccess}
+              </div>
+            )}
           </div>
         </div>
+
+        {editing && (
+          <form
+            onSubmit={handleSaveStats}
+            className="comic-panel-lg p-5 bg-[#FFFDF5] flex flex-col gap-3.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-[2.5px] border-black pb-2">
+              <h2 className="font-display text-[16px] font-bold uppercase">
+                EDIT PHYSICAL STATS &amp; PROFILE
+              </h2>
+              <span className="font-display text-[10px] font-bold uppercase bg-[#00F0FF] border-2 border-black px-2 py-0.5">
+                CLASS:{" "}
+                {Number.isFinite(Number(weightInput)) && Number(weightInput) >= 35
+                  ? getWeightClass(Number(weightInput))
+                  : "—"}
+              </span>
+            </div>
+
+            {saveError && (
+              <div
+                role="alert"
+                className="bg-[#FF3366] text-white border-2 border-black px-3 py-2 font-display text-[11px] font-bold uppercase"
+              >
+                {saveError}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="font-display text-[10px] font-bold uppercase tracking-[0.05em]">
+                  HEIGHT (CM) • 120–250
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  min={120}
+                  max={250}
+                  required
+                  value={heightInput}
+                  onChange={(e) => setHeightInput(e.target.value)}
+                  className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold focus:outline-none focus:bg-[#FFE600]/20"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-display text-[10px] font-bold uppercase tracking-[0.05em]">
+                  WEIGHT (KG) • 35–200
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  min={35}
+                  max={200}
+                  required
+                  value={weightInput}
+                  onChange={(e) => setWeightInput(e.target.value)}
+                  className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold focus:outline-none focus:bg-[#FFE600]/20"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-display text-[10px] font-bold uppercase tracking-[0.05em]">
+                  FIGHTING STYLE
+                </span>
+                <input
+                  type="text"
+                  minLength={2}
+                  maxLength={60}
+                  required
+                  value={styleInput}
+                  onChange={(e) => setStyleInput(e.target.value)}
+                  className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold uppercase focus:outline-none focus:bg-[#FFE600]/20"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="font-display text-[10px] font-bold uppercase tracking-[0.05em]">
+                  CITY
+                </span>
+                <input
+                  type="text"
+                  minLength={2}
+                  maxLength={80}
+                  required
+                  value={cityInput}
+                  onChange={(e) => setCityInput(e.target.value)}
+                  className="bg-white border-[2.5px] border-black px-3 py-2 font-display text-sm font-bold lowercase focus:outline-none focus:bg-[#FFE600]/20"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5 pt-1">
+              <button
+                type="submit"
+                disabled={saving}
+                className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FFE600] hover:bg-[#4ADE80] px-4 py-2 font-display text-[13px] font-bold uppercase flex items-center gap-1.5"
+              >
+                {saving ? (
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2.8} />
+                ) : (
+                  <Check className="w-4 h-4" strokeWidth={3} />
+                )}
+                {saving ? "SAVING…" : "SAVE STATS"}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setEditing(false)}
+                className="comic-btn cursor-pointer disabled:opacity-60 bg-[#FFFDF5] hover:bg-[#e5e7eb] px-4 py-2 font-display text-[13px] font-bold uppercase"
+              >
+                CANCEL
+              </button>
+            </div>
+          </form>
+        )}
 
         <div className="comic-panel p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-black pb-2">

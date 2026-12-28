@@ -377,6 +377,53 @@ export default function App() {
     [currentUser, mode, token, showToast]
   );
 
+  const handleUpdateProfile = useCallback(
+    async (payload: {
+      heightCm: number;
+      weightKg: number;
+      fightingStyle: string;
+      city: string;
+    }) => {
+      if (!currentUser) return;
+      if (mode === "demo") {
+        setCurrentUser({
+          ...currentUser,
+          heightCm: payload.heightCm,
+          weightKg: payload.weightKg,
+          fightingStyle: payload.fightingStyle,
+          city: payload.city,
+        });
+        showToast("PROFILE STATS UPDATED (DEMO)");
+        return;
+      }
+      if (!token) throw new Error("Not authenticated");
+
+      const prevCity = currentUser.city;
+      const { user } = await sparApi.updateProfile(token, payload);
+      const updated = toPublicCard(user, myCoordsRef.current ?? BROOKLYN_CENTER);
+      setCurrentUser(updated);
+
+      // Refresh city leaderboard/status immediately if city changed
+      if (updated.city !== prevCity) {
+        void refreshCityDataRef.current(token, updated.city);
+      }
+
+      // Re-ping live radar so other fighters immediately see updated height/weight/style
+      const sock = getSparSocket();
+      if (
+        sock?.connected &&
+        myCoordsRef.current &&
+        updated.activeMode === "FIGHTER" &&
+        isOnlineRef.current
+      ) {
+        sock.emit("radar:ping", myCoordsRef.current);
+      }
+
+      showToast("PROFILE STATS UPDATED!");
+    },
+    [currentUser, mode, token, showToast]
+  );
+
   // Rank-gated Watcher graduation (permanently flips accountTag & activeMode -> "WATCHER")
   const handleSubmitWatcherApplication = useCallback(
     async (payload: { experience: string; reason: string; agreedToRules: boolean }) => {
@@ -1339,6 +1386,7 @@ export default function App() {
             geoStatus={geoStatus}
             onPingRadar={handlePingRadar}
             onLogout={handleLogout}
+            onUpdateProfile={handleUpdateProfile}
           />
         )}
 
