@@ -268,6 +268,12 @@ export default function App() {
     setLiveMatches([]);
     setLiveStreamBanner(null);
     setActiveModalMatchId(null);
+    setCityStatus({
+      city: DEFAULT_CITY,
+      fightersOnline: 0,
+      liveSpars: 0,
+      watchersDispatched: 0,
+    });
     setMyCoords(null);
     setGeoStatus("ACQUIRING GPS…");
     setAuthView("landing");
@@ -504,6 +510,21 @@ export default function App() {
             : "CONNECTED TO 10 KM LIVE RADAR"
         );
       }
+      // Hydrate fresh live/watching counts on every connect or reconnect
+      if (tokenRef.current && user?.city) {
+        void refreshCityDataRef.current(tokenRef.current, user.city);
+      }
+    });
+
+    socket.on("city:status", (payload) => {
+      const userCity = currentUserRef.current?.city?.toLowerCase().trim();
+      if (userCity === "global" || userCity === "all") {
+        if (payload.city === "global") setCityStatus(payload);
+        return;
+      }
+      if (!userCity || payload.city === userCity) {
+        setCityStatus(payload);
+      }
     });
 
     socket.on("disconnect", () => {
@@ -702,6 +723,8 @@ export default function App() {
       }
       if (tokenRef.current) {
         void refreshLiveMatchesRef.current(tokenRef.current);
+        const activeCity = currentUserRef.current?.city;
+        if (activeCity) void refreshCityDataRef.current(tokenRef.current, activeCity);
       }
     });
 
@@ -750,6 +773,10 @@ export default function App() {
       setClaimedMatch((curr) => (curr && curr.matchId === matchId ? null : curr));
       setDispatchOffer((curr) => (curr?.matchId === matchId ? null : curr));
       setActiveModalMatchId((curr) => (curr === matchId ? null : curr));
+      const activeCity = currentUserRef.current?.city;
+      if (activeCity && tokenRef.current) {
+        void refreshCityDataRef.current(tokenRef.current, activeCity);
+      }
       showToastRef.current("MATCH CANCELLED");
     });
 

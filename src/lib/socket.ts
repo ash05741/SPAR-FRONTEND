@@ -1,6 +1,7 @@
 import { io, type Socket } from "socket.io-client";
 import type {
   BackendUser,
+  CityStatus,
   Coordinates,
   DispatchOffer,
   MatchChecklist,
@@ -18,6 +19,7 @@ import { API_BASE_URL } from "./api";
 /** Typed Socket.IO event map matching spar-backend handlers. */
 export interface ServerToClientEvents {
   "radar:update": (payload: RadarUpdatePayload) => void;
+  "city:status": (payload: CityStatus) => void;
   "match:created": (payload: { matchId: string; status: string }) => void;
   "match:incoming": (payload: { matchId: string; challenger: BackendUser }) => void;
   "match:revealed": (payload: {
