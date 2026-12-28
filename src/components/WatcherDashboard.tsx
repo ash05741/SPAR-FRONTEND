@@ -391,7 +391,7 @@ export function WatcherDashboard({
 
           <div className="bg-[#00F0FF] border-[3px] border-black shadow-[4px_4px_0px_#000] p-4">
             <div className="font-display text-[10px] font-bold uppercase">
-              CITY // {formatCityDisplay(cityStatus.city)}
+              CITY // {formatCityDisplay(cityStatus.city || currentUser.city)}
             </div>
             <div className="font-display text-[22px] font-bold uppercase mt-1">
               {cityStatus.liveSpars} LIVE • {cityStatus.watchersDispatched} WATCHING

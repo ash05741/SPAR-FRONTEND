@@ -137,7 +137,7 @@ export default function App() {
   const [fighters, setFighters] = useState<PublicFighterCard[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [cityStatus, setCityStatus] = useState<CityStatus>({
-    city: DEFAULT_CITY,
+    city: "",
     fightersOnline: 0,
     liveSpars: 0,
     watchersDispatched: 0,
@@ -269,7 +269,7 @@ export default function App() {
     setLiveStreamBanner(null);
     setActiveModalMatchId(null);
     setCityStatus({
-      city: DEFAULT_CITY,
+      city: "",
       fightersOnline: 0,
       liveSpars: 0,
       watchersDispatched: 0,
