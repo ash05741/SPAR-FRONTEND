@@ -792,8 +792,10 @@ export default function App() {
         return prev.filter((m) => m.matchId !== matchId);
       });
       setClaimedMatch((curr) => (curr && curr.matchId === matchId ? null : curr));
+      setLiveMatches((prev) => prev.filter((m) => m.matchId !== matchId));
       setLiveStreamBanner((curr) => (curr?.matchId === matchId ? null : curr));
       if (tokenRef.current) {
+        void refreshLiveMatchesRef.current(tokenRef.current);
         void refreshMeRef.current(tokenRef.current);
         const activeCity = currentUserRef.current?.city;
         if (activeCity) void refreshCityDataRef.current(tokenRef.current, activeCity);
@@ -820,9 +822,12 @@ export default function App() {
       setClaimedMatch((curr) => (curr && curr.matchId === matchId ? null : curr));
       setDispatchOffer((curr) => (curr?.matchId === matchId ? null : curr));
       setActiveModalMatchId((curr) => (curr === matchId ? null : curr));
-      const activeCity = currentUserRef.current?.city;
-      if (activeCity && tokenRef.current) {
-        void refreshCityDataRef.current(tokenRef.current, activeCity);
+      setLiveMatches((prev) => prev.filter((m) => m.matchId !== matchId));
+      setLiveStreamBanner((curr) => (curr?.matchId === matchId ? null : curr));
+      if (tokenRef.current) {
+        void refreshLiveMatchesRef.current(tokenRef.current);
+        const activeCity = currentUserRef.current?.city;
+        if (activeCity) void refreshCityDataRef.current(tokenRef.current, activeCity);
       }
       showToastRef.current("MATCH CANCELLED");
     });
