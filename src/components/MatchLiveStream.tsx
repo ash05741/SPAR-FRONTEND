@@ -10,7 +10,15 @@ import {
     useTracks,
 } from "@livekit/components-react";
 import "@livekit/components-styles";
-import { ConnectionState, Track, VideoPresets } from "livekit-client";
+import { SwitchCamera } from "lucide-react";
+import {
+    ConnectionState,
+    LocalVideoTrack,
+    Track,
+    VideoPresets,
+} from "livekit-client";
+
+type CameraFacingMode = "environment" | "user";
 
 interface MatchLiveStreamProps {
     wsUrl: string;
@@ -34,9 +42,13 @@ function StreamVideoStage({
         { onlySubscribed: !isBroadcaster }
     );
 
+    const [facingMode, setFacingMode] = useState<CameraFacingMode>("environment");
+    const [switchingCamera, setSwitchingCamera] = useState(false);
     const [mediaError, setMediaError] = useState<string | null>(null);
     const [micWarning, setMicWarning] = useState<string | null>(null);
     const [retryTick, setRetryTick] = useState(0);
+    const facingModeRef = useRef<CameraFacingMode>("environment");
+    facingModeRef.current = facingMode;
 
     useEffect(() => {
         if (!isBroadcaster || connectionState !== ConnectionState.Connected) return;
@@ -67,8 +79,41 @@ function StreamVideoStage({
                 return;
             }
 
+            const desiredFacing = facingModeRef.current;
+
             try {
-                await localParticipant.setCameraEnabled(true);
+                try {
+                    await localParticipant.setCameraEnabled(true, {
+                        facingMode: desiredFacing,
+                        resolution: VideoPresets.h720.resolution,
+                    });
+                } catch (err) {
+                    // Avoid OverconstrainedError on devices without the requested lens (e.g. desktop webcams)
+                    if (
+                        err instanceof Error &&
+                        err.name === "OverconstrainedError"
+                    ) {
+                        await localParticipant.setCameraEnabled(true, {
+                            resolution: VideoPresets.h720.resolution,
+                        });
+                    } else {
+                        throw err;
+                    }
+                }
+
+                // Sync displayed facingMode with what the hardware actually provided
+                const camTrack = localParticipant.getTrackPublication(
+                    Track.Source.Camera
+                )?.videoTrack;
+                const reportedFacing = camTrack?.mediaStreamTrack
+                    ?.getSettings?.()
+                    .facingMode;
+                if (
+                    !cancelled &&
+                    (reportedFacing === "user" || reportedFacing === "environment")
+                ) {
+                    setFacingMode(reportedFacing);
+                }
             } catch (err) {
                 console.error("[MatchLiveStream] Camera error:", err);
                 if (!cancelled) {
@@ -101,12 +146,76 @@ function StreamVideoStage({
         };
     }, [isBroadcaster, connectionState, localParticipant, retryTick]);
 
+    const handleSwitchCamera = async () => {
+        if (!isBroadcaster || switchingCamera) return;
+        const nextMode: CameraFacingMode =
+            facingMode === "environment" ? "user" : "environment";
+
+        setSwitchingCamera(true);
+        setMediaError(null);
+        try {
+            const camPub = localParticipant.getTrackPublication(Track.Source.Camera);
+            const existingTrack = camPub?.videoTrack;
+
+            if (existingTrack instanceof LocalVideoTrack) {
+                await existingTrack.restartTrack({
+                    facingMode: nextMode,
+                    resolution: VideoPresets.h720.resolution,
+                });
+            } else {
+                await localParticipant.setCameraEnabled(true, {
+                    facingMode: nextMode,
+                    resolution: VideoPresets.h720.resolution,
+                });
+            }
+
+            const activeTrack = localParticipant.getTrackPublication(
+                Track.Source.Camera
+            )?.videoTrack;
+            const reportedFacing = activeTrack?.mediaStreamTrack
+                ?.getSettings?.()
+                .facingMode;
+            setFacingMode(
+                reportedFacing === "user" || reportedFacing === "environment"
+                    ? reportedFacing
+                    : nextMode
+            );
+        } catch (err) {
+            // Gracefully avoid leaving the broadcaster with a dead track on OverconstrainedError
+            if (err instanceof Error && err.name === "OverconstrainedError") {
+                try {
+                    const camTrack = localParticipant.getTrackPublication(
+                        Track.Source.Camera
+                    )?.videoTrack;
+                    if (camTrack instanceof LocalVideoTrack) {
+                        await camTrack.restartTrack({
+                            resolution: VideoPresets.h720.resolution,
+                        });
+                    }
+                } catch (fallbackErr) {
+                    console.warn("[MatchLiveStream] Camera fallback warning:", fallbackErr);
+                }
+                setMicWarning("Requested camera not available on this device");
+            } else {
+                console.error("[MatchLiveStream] Switch camera error:", err);
+                const msg =
+                    err instanceof Error
+                        ? `${err.name}: ${err.message}`
+                        : "Could not switch camera.";
+                setMediaError(msg);
+            }
+        } finally {
+            setSwitchingCamera(false);
+        }
+    };
+
     const cameraTrack = tracks
         .filter(isTrackReference)
         .find((t) =>
             isBroadcaster ? t.participant.isLocal : !t.participant.isLocal
         );
 
+    const shouldMirror = isBroadcaster && facingMode === "user";
     const visibleError = roomError || mediaError;
 
     if (visibleError) {
@@ -155,7 +264,28 @@ function StreamVideoStage({
             <VideoTrack
                 trackRef={cameraTrack}
                 className="w-full h-full object-cover"
+                style={{ transform: shouldMirror ? "scaleX(-1)" : "none" }}
             />
+            {isBroadcaster && (
+                <button
+                    type="button"
+                    disabled={switchingCamera}
+                    onClick={() => void handleSwitchCamera()}
+                    aria-label={
+                        facingMode === "environment"
+                            ? "Switch to front camera"
+                            : "Switch to rear camera"
+                    }
+                    className="absolute top-3 left-3 z-10 bg-[#FFE600] hover:bg-[#00F0FF] disabled:opacity-60 text-black border-2 border-black px-2.5 py-1 font-display text-[11px] font-bold uppercase flex items-center gap-1.5 cursor-pointer"
+                >
+                    <SwitchCamera className="w-3.5 h-3.5" strokeWidth={2.6} />
+                    {switchingCamera
+                        ? "SWITCHING…"
+                        : facingMode === "environment"
+                          ? "REAR CAM"
+                          : "FRONT CAM"}
+                </button>
+            )}
             {micWarning && (
                 <div className="absolute bottom-3 left-3 bg-[#FFE600] text-black border-2 border-black px-2 py-0.5 font-display text-[10px] font-bold uppercase">
                     {micWarning}
@@ -207,6 +337,7 @@ export function MatchLiveStream({
                     adaptiveStream: true,
                     dynacast: true,
                     videoCaptureDefaults: {
+                        facingMode: "environment",
                         resolution: VideoPresets.h720.resolution,
                     },
                     publishDefaults: {
