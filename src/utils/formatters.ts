@@ -8,6 +8,7 @@ export interface RankTierInfo {
   badgeText: string;
 }
 
+/** Maps a numeric fighter rank score to its display tier label and badge colors. */
 export function getRankTier(rank: number): RankTierInfo {
   if (rank >= 1800) {
     return { label: "APEX", badgeBg: "bg-[#FF3366]", badgeText: "text-white" };

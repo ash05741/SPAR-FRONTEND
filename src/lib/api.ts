@@ -1,3 +1,6 @@
+/**
+ * Typed REST client for spar-backend endpoints using Bearer JWT auth headers.
+ */
 import type {
   ActiveMode,
   AuthUser,

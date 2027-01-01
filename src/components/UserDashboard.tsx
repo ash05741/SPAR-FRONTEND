@@ -1,3 +1,7 @@
+/**
+ * Watch-only dashboard rendered whenever activeMode === "USER".
+ * Displays live fighter streams and the public leaderboard without radar or challenge controls.
+ */
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
